@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voice2inst"
+version = "0.1.0"
+description = "Sing into a mic, play any instrument in Ableton Live"
+requires-python = ">=3.10"
+dependencies = [
+  "torch>=2.2",
+  "numpy",
+  "scipy",
+  "soundfile",
+  "sounddevice",
+  "mido",
+  "python-rtmidi",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+voice2inst = "voice2inst.cli:main"
+
+[tool.setuptools]
+packages = ["voice2inst"]
