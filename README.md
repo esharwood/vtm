@@ -98,6 +98,40 @@ Mac's GPU when it can; `--max-minutes 60` sets a time limit. Add `--engine neura
 
 Check the licence of a sample library before sharing a model trained on it.
 
+## Build a training dataset
+
+`tools/build_pairs.py` makes matched recordings of a real voice and an instrument playing the same thing, for
+training a model from scratch. It needs Python 3.11 or newer. Download a source, unzip it, then run:
+
+```sh
+python tools/build_pairs.py humtrans path/to/HumTrans dataset
+```
+
+| Source | What it is | Licence |
+| --- | --- | --- |
+| [`humtrans`](https://huggingface.co/datasets/dadinghh2/HumTrans) | 56 hours of ten people humming melodies (unzip both files into one folder) | CC BY-NC 4.0 |
+| [`csd`](https://zenodo.org/records/4785016) | 100 children's songs, each in two keys, one professional singer | CC BY-NC-SA 4.0 |
+| [`vocadito`](https://zenodo.org/records/5578807) | 40 short solo songs by 29 singers | CC BY 4.0 |
+| [`avp`](https://zenodo.org/records/5036529) | Beatboxing by 28 people | CC BY 4.0 |
+| `folder` | Your own recordings, with a `.mid` of the same name if you sang to a score | yours |
+
+A model trained on the two NC sources is for non-commercial use. The recordings are not in this repository.
+
+How it works, for each recording:
+
+1. **Listen.** It measures the voice's pitch and loudness every 10 ms.
+2. **Line up.** The source says which notes were sung. If they come from a score, each note is moved to the moment
+   the singer really sang it, and to the octave they sang it in.
+3. **Check.** Recordings where the voice and the notes disagree are left out and listed in `rejected.csv`.
+4. **Play.** The notes are played on an instrument, loud where the singer was loud, with no reverb or echo.
+5. **Save.** `voice.flac` and, say, `piano.flac` have the same length and start together. `notes.json` holds the notes.
+
+`manifest.csv` lists every pair with its scores and whether it is for `train`, `validation` or `test`. Test singers
+are never in the training part, so a test score shows how the model does on a voice it has not heard.
+
+[`dataset.toml`](dataset.toml) holds the choices you can change: which recordings stay in, which instruments play, and
+how closely they follow the singer's timing and loudness.
+
 ## How it works
 
 - `features.py` tracks pitch (YIN) and loudness every 10 ms.

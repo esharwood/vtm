@@ -1,0 +1,24 @@
+# Settings for tools/build_pairs.py, which builds the voice and instrument dataset.
+# Change a number, save, and run the same build command again.
+
+[clips]
+# Which recordings stay in. Raise these for a cleaner but smaller dataset.
+# Every recording's scores are in manifest.csv (kept) and rejected.csv (left out).
+pitch_match = 0.7    # share of the singing that is within a semitone of the note being played
+covered = 0.7        # share of the singing that has a note under it
+notes_found = 0.85   # share of the written notes that could be heard in the voice (only when there is a score)
+shortest = 1.0       # seconds
+longest = 300.0      # seconds
+leave_out = []       # recordings or singers to skip by name, such as ["M03", "vocadito_30"]
+
+[instruments]
+# Which sounds play along. Remove a name to stop using it.
+melody = ["piano", "acoustic-guitar", "electric-guitar", "synth-lead", "synth-pad", "synth-pluck", "synth-bass"]
+beats = ["drums", "drum-machine"]
+per_recording = 1    # how many of them play each recording, taking turns. 0 means all of them.
+
+[feel]
+# How closely the instrument copies the singer, from 0 (not at all) to 1 (exactly).
+timing = 1.0         # 0 keeps the even timing of the written score. Below 1, voice and instrument drift apart.
+                     # Has no effect on recordings without a score, because there is no other timing to use.
+loudness = 1.0       # 0 plays every note equally loud
