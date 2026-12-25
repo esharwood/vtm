@@ -1,0 +1,27 @@
+# Settings for tools/train_hearer.py, which teaches the voice-to-notes model.
+# Change a number, save, and train again. The score after each round tells you if it helped.
+
+[practice]
+minutes = 60         # how long to train. More helps at first, then stops helping.
+learning_rate = 0.002 # how big a step it takes after each mistake. Too high never settles, too low takes forever.
+batch = 16           # clips it hears before each correction
+clip_seconds = 5.0   # how much it hears at once
+children_songs = 0.2 # share of practice spent on songs with real words. The rest is people singing "da da da".
+
+[variety]
+# Each clip is altered a little, so the model learns singing in general and not these exact recordings.
+pitch = 5            # moves clips up or down by at most this many semitones
+speed = 0.2          # makes clips up to this much faster or slower
+noise = 0.5          # share of clips that get background hiss
+echo = 0.3           # share of clips that get a room echo
+tone = 6.0           # makes the sound duller or brighter, by at most this many dB
+
+[listening]
+# What matters most to get right. Raise one if that kind of mistake bothers you.
+sung = 1.0           # is somebody singing a note right now?
+start = 2.0          # does a new note begin here?
+pitch = 0.5          # which note is it?
+
+[size]
+width = 12           # how much detail the pitch part can learn
+memory = 96          # how much the timing part can keep in mind
