@@ -147,6 +147,13 @@ def cmd_convert(args):
     src = Path(args.file)
     audio, midi = args.output != "midi", args.output != "audio"
     engine = build_engine(args, midi, audio)
+    ears = Path(args.notes_model) if args.notes_model else BUILT_IN / "voice-notes.pt"
+    if not engine.is_drums and args.notes_by == "model":
+        if not ears.exists():
+            raise SystemExit(f"There is no note-finding model at {ears}. Use --notes-by rules instead.")
+        from .hear import Listener
+
+        engine.listener = Listener(ears)
     y, events = engine.run(ft.load_audio(src))
     base = Path(args.out) if args.out else src.with_name(f"{src.stem}-{args.instrument if audio else 'notes'}")
     if audio:
@@ -221,6 +228,8 @@ def main(argv=None):
     p = add("convert", cmd_convert, "Convert a voice recording to files")
     p.add_argument("file")
     p.add_argument("--out", help="output path without extension")
+    p.add_argument("--notes-by", choices=["model", "rules"], default="model", help="find the notes with the trained model or the older hand-written rules")
+    p.add_argument("--notes-model", help="your own trained note-finding model (.pt)")
     shared(p)
     p = add("live", cmd_live, "Play live into Ableton")
     p.add_argument("--mic")

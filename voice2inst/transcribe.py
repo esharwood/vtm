@@ -93,12 +93,8 @@ def _split_syllables(a, b, loud):
     return list(zip(cuts, cuts[1:] + [b]))
 
 
-def transcribe(x, profile, scale=None, snap=True):
-    """Returns (notes, info). Each note is (start frame, end frame, midi note, level 0..1)."""
-    f0, conf, loud = ft.analyze(x)
-    active = (conf > 0.8) & (loud > profile["gate"])
-    if active.sum() < 5:
-        return [], {"key": None, "tuning": 0.0}
+def _by_rules(f0, conf, loud, active, scale, snap):
+    """Notes from hand-written rules, used when there is no trained model."""
     midi = np.where(active, ft.hz_to_midi(np.maximum(f0, 1)), 0)
     still = midi[_steady(midi, active)]
     key = None
@@ -107,19 +103,54 @@ def transcribe(x, profile, scale=None, snap=True):
         off = 1.0
     else:
         tuning, off = _tuning(still), 3.0
-    midi = midi - tuning
-    labels = _decode(midi, conf, active, scale, off)
-    lo, hi = profile["loud_lo"], profile["loud_hi"]
+    labels = _decode(midi - tuning, conf, active, scale, off)
     notes = []
     for a, b, n in _runs(labels):
         sung = np.flatnonzero(active[a:b])
         if not len(sung):
             continue
         a, b = a + sung[0], a + sung[-1] + 1
-        for s, e in _split_syllables(a, b, loud):
-            if e - s < SHORTEST:
-                continue
-            level = float(np.clip((np.percentile(loud[s:e], 80) - lo) / max(hi - lo, 1), 0, 1))
-            # Frames look back in time, so notes really start about two frames earlier.
-            notes.append((max(s - 2, 0), max(e - 2, 1), n, level))
+        # Frames look back in time, so notes really start about two frames earlier.
+        notes += [(max(s - 2, 0), max(e - 2, 1), n) for s, e in _split_syllables(a, b, loud) if e - s >= SHORTEST]
+    return notes, key, tuning
+
+
+def _by_model(found, scale, snap):
+    """Notes from the trained model, each moved to the nearest one the scale allows."""
+    pitch = found[:, 2]
+    # Long notes say more about the tuning and key than short ones.
+    held = np.repeat(pitch, np.maximum((found[:, 1] - found[:, 0]) * 20, 1).astype(int))
+    key = None
+    if scale is None and snap:
+        scale, key, tuning = find_key(held)
+    else:
+        tuning = _tuning(held)
+    choices = np.array([n for n in range(128) if scale is None or n % 12 in scale])
+    nearest = choices[np.abs((pitch - tuning)[:, None] - choices).argmin(1)]
+    return [(round(s * 100), round(e * 100), int(n)) for (s, e, _), n in zip(found, nearest)], key, tuning
+
+
+def transcribe(x, profile, scale=None, snap=True, listener=None):
+    """Returns (notes, info). Each note is (start frame, end frame, midi note, level 0..1).
+
+    With a `listener` (see hear.py) the trained model finds the notes, otherwise rules do.
+    """
+    f0, conf, loud = ft.analyze(x)
+    active = (conf > 0.8) & (loud > profile["gate"])
+    if active.sum() < 5:
+        return [], {"key": None, "tuning": 0.0}
+    if listener is None:
+        spans, key, tuning = _by_rules(f0, conf, loud, active, scale, snap)
+    else:
+        found = listener.notes(x)
+        # Drop anything heard only in the background, below this singer's quiet level.
+        found = found[[active[int(s * 100) : int(e * 100) + 3].any() for s, e, _ in found]] if len(found) else found
+        if not len(found):
+            return [], {"key": None, "tuning": 0.0}
+        spans, key, tuning = _by_model(found, scale, snap)
+    lo, hi = profile["loud_lo"], profile["loud_hi"]
+    notes = []
+    for s, e, n in spans:
+        level = np.percentile(loud[min(s + 2, len(loud) - 1) : e + 2], 80)
+        notes.append((s, e, n, float(np.clip((level - lo) / max(hi - lo, 1), 0, 1))))
     return notes, {"key": key, "tuning": tuning}
