@@ -6,7 +6,7 @@ from tests.test_notes_and_drums import MELODY, sing
 from voice2inst import features as ft
 from voice2inst import hear, voice
 from voice2inst.cli import BUILT_IN
-from voice2inst.transcribe import transcribe
+from voice2inst.transcribe import find_key, transcribe
 
 
 def answers(notes, n):
@@ -47,6 +47,13 @@ def test_long_recordings_are_seen_without_seams():
     assert len(whole) == 3100
     level = whole[:, hear.ROWS :].mean(1)
     assert abs(level[2995:3005].mean() - level.mean()) < 3 * level.std()
+
+
+@pytest.mark.parametrize("detune", [-0.45, -0.2, 0.3, 0.49])
+def test_notes_are_never_moved_more_than_half_a_semitone_to_reach_a_key(detune):
+    tune = np.repeat([57, 59, 61, 62, 64, 66, 68, 69, 61, 57], 20) + detune + np.random.default_rng(0).normal(0, 0.2, 200)
+    scale, _, tuning = find_key(tune)
+    assert abs(tuning) <= 0.5 and len(scale) == 7
 
 
 def test_model_size_and_output_shapes():

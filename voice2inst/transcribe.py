@@ -39,7 +39,9 @@ def find_key(midi):
             if best is None or fit > best[0]:
                 best = (fit, float(offset), k)
     _, offset, k = best
-    return {int(s) for s in (k + MAJOR) % 12}, f"{NAMES[k]} major / {NAMES[(k + 9) % 12]} minor", offset
+    # More than half a semitone out is really the neighbouring key, nearer in tune.
+    k, offset = k + round(offset), offset - round(offset)
+    return {int(s) for s in (k + MAJOR) % 12}, f"{NAMES[k % 12]} major / {NAMES[(k + 9) % 12]} minor", offset
 
 
 def _decode(midi, conf, active, allowed=None, off_scale=1.0):

@@ -78,6 +78,43 @@ Converting a recording gives cleaner notes than playing live, because it can loo
 tuning and key, and absorbs slides into the notes around them. Use `--scale` to choose the key yourself, or
 `--scale chromatic` to allow every note.
 
+The notes are found by our own trained model, `models/voice-notes.pt`. Add `--notes-by rules` to compare it with
+the older hand-written rules, or `--notes-model my.pt` to use one you trained. Live playing still uses the rules.
+
+## The voice-to-notes model
+
+A recording is turned into a picture of its pitches and a picture of its rhythm. A small network looks at both and
+says, every 10 ms, whether a note is being sung, whether one starts, and which pitch it is. `voice2inst/hear.py`
+has the whole thing.
+
+It learned from 45 hours of people singing "da da da" along to a melody (HumTrans) and 5 hours of children's songs.
+Scores are the share of notes that are right, balancing missed notes against invented ones:
+
+| Test | Rules | Model | A person |
+| --- | --- | --- | --- |
+| 40 real songs with words, exact sung pitch (Vocadito, never trained on) | 0.63 | 0.73 | 0.74 |
+| 50 hummed tunes by two unheard singers, finished notes against the tune that was meant | 0.78 | 0.93 | |
+
+"A person" is how well the two people who marked the songs by hand agree with each other. On the hummed test the
+singers are new to the model, but it had heard other people sing the same tunes, and its cut-off points were chosen
+on those two singers. Note lengths are its weakest point: 0.53 on the songs, against 0.64 between the two people.
+
+To change how it learns, edit `hearer.toml`, where every setting is explained, then:
+
+```sh
+pip install -e ".[train]"
+python -m tools.prepare_hearer humtrans all_wav.zip midi_data out/humtrans   # files from HumTrans
+python -m tools.prepare_hearer pairs out/csd out/songs                       # made by tools/build_pairs.py
+python -m tools.train_hearer out/humtrans out/songs my.pt                    # about an hour on 4 cores
+python -m tools.score_notes vocadito --model my.pt
+```
+
+Never train on Vocadito, or the score stops meaning anything.
+
+The model is for non-commercial use, because its training recordings are:
+[HumTrans](https://huggingface.co/datasets/dadinghh2/HumTrans) (CC BY-NC 4.0) and the Children's Song Dataset
+(CC BY-NC-SA 4.0).
+
 ## Train a sustained instrument (experimental)
 
 This suits held sounds such as strings or leads. For piano, guitar and drums use the included ones, or send
@@ -135,7 +172,8 @@ how closely they follow the singer's timing and loudness.
 ## How it works
 
 - `features.py` tracks pitch (YIN) and loudness every 10 ms.
-- `transcribe.py` finds the best note sequence for a whole recording; `notes.py` does it live.
+- `hear.py` is the trained model that finds notes in a recording, and `transcribe.py` fits them to a key.
+  `notes.py` does it live.
 - `player.py` plays recorded notes with velocity layers and a small room; `synth.py` is a subtractive synth
   whose filter follows how loudly you sing.
 - `drums.py` detects and classifies beatbox hits.

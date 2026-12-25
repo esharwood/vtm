@@ -25,14 +25,14 @@ from . import features as ft
 
 SR = 16000
 HOP = 160  # 10 ms
-STEPS = 3  # pictures rows per semitone
+STEPS = 3  # picture rows per semitone
 LOW = 33.0  # lowest row, as a midi pitch (55 Hz)
 ROWS = 84 * STEPS  # seven octaves, to about 7 kHz
 BANDS = 48  # rows in the sharp-in-time picture
 PITCHES = 52 * STEPS  # rows that can be a sung note: A1 to C#6
 RANGE_DB = 80.0
 HARMONICS = [round(12 * STEPS * np.log2(h)) for h in (0.5, 1, 2, 3, 4, 5, 6)]
-# The published settings, chosen on singers the model never trained on.
+# Cut-off points used when a model file has none of its own, chosen on singers the model never trained on.
 DECODE = dict(start=0.4, sung=0.5, shortest=6)
 
 
