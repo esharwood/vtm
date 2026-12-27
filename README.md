@@ -87,7 +87,8 @@ the older hand-written rules, `--sure 0.6` for fewer extra notes (`0.4` to catch
 ## The voice-to-notes model
 
 A recording is turned into a picture of its pitches and a picture of its rhythm. A small network looks at both and
-says, every 10 ms, whether a note is being sung, whether one starts, and which pitch it is. `voice2inst/hear.py`
+says, every 10 ms, whether a note is being sung, whether one starts, and which pitch it is. Each note then ends where the pitch tracker
+hears the voice stop. `voice2inst/hear.py`
 has the whole thing.
 
 It learned from 45 hours of people singing "da da da" along to a melody (HumTrans) and 5 hours of children's songs.
@@ -101,7 +102,7 @@ Scores are the share of notes that are right, balancing missed notes against inv
 "A person" is how well the two people who marked the songs by hand agree with each other. The model can edge past
 that because its score is averaged over both of them. On the hummed test the singers are new to the model, but it had
 heard other people sing the same tunes. On the songs it misses 20 of every 100 notes and adds 14 nobody marked.
-Note lengths are its weakest point: 0.56, against 0.64 between the two people.
+Counting only notes that also end in the right place, it scores 0.62, against 0.64 between the two people.
 
 "Da da da" has a new syllable on every note, so slurred notes were often missed. Training now bends some held notes
 into slurs (`slurs` in `hearer.toml`) and adds small wobbles that should not count as notes (`wobbles`).

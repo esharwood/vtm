@@ -144,7 +144,7 @@ def transcribe(x, profile, scale=None, snap=True, listener=None):
     if listener is None:
         spans, key, tuning = _by_rules(f0, conf, loud, active, scale, snap)
     else:
-        found = listener.notes(x)
+        found = listener.notes(x, (conf, loud))
         # Drop anything heard only in the background, below this singer's quiet level.
         found = found[[active[int(s * 100) : int(e * 100) + 3].any() for s, e, _ in found]] if len(found) else found
         if not len(found):
