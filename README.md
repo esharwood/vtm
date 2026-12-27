@@ -64,6 +64,21 @@ Ableton (Cmd+U) if you want it tighter. Undo removes the clip.
 
 The script in Ableton only accepts connections from your own computer.
 
+## Set it by ear with sliders
+
+```sh
+voice2inst sliders              # or: voice2inst sliders take.wav
+```
+
+This opens a page on your own computer. Record a take or open one, then move the sliders and watch and hear the notes change:
+
+- **Sensitivity**: how easily a sound counts as a note. 50 is the normal setting.
+- **Pitch correction**: how strongly each note is pulled into the key. At 0 it goes to the nearest note to what you
+  sang, at 100 it is always in the key.
+
+From there you can save a MIDI file or send the clip to Ableton. Your slider positions are remembered, and `sing`
+and `convert` use them too.
+
 ## Play into Ableton live
 
 Wear headphones, or the mic will hear the instrument.

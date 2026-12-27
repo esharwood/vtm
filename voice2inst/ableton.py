@@ -79,22 +79,37 @@ def to_clip(events, state, began):
     return notes, max(math.ceil(end / bar - 1e-6), 1) * bar
 
 
-def record_until_enter(device=None):
-    """Returns (audio, clock time of its first sample)."""
-    import sounddevice as sd
+class Recorder:
+    """Records the mic from start() to stop()."""
 
-    from .live import find_device
+    def __init__(self, device=None):
+        import sounddevice as sd
 
-    parts, began = [], []
+        from .live import find_device
 
-    def keep(data, frames, times, status):
-        if not began:
+        self.parts, self.began = [], None
+        self.stream = sd.InputStream(samplerate=ft.SR, channels=1, dtype="float32", device=find_device(device, "input"), callback=self._keep)
+
+    def _keep(self, data, frames, times, status):
+        if self.began is None:
             # How long ago this block's first sample reached the microphone.
-            began.append(time.time() - max(times.currentTime - times.inputBufferAdcTime, 0))
-        parts.append(data[:, 0].copy())
+            self.began = time.time() - max(times.currentTime - times.inputBufferAdcTime, 0)
+        self.parts.append(data[:, 0].copy())
 
-    with sd.InputStream(samplerate=ft.SR, channels=1, dtype="float32", device=find_device(device, "input"), callback=keep):
-        input("Recording. Sing, then press Enter to stop.")
-    if not parts:
-        raise SystemExit("Nothing came from the mic. Check it with: voice2inst devices")
-    return np.concatenate(parts), began[0]
+    def start(self):
+        self.stream.start()
+        return self
+
+    def stop(self):
+        """Returns (audio, clock time of its first sample)."""
+        self.stream.stop()
+        self.stream.close()
+        if not self.parts:
+            raise SystemExit("Nothing came from the mic. Check it with: voice2inst devices")
+        return np.concatenate(self.parts), self.began
+
+
+def record_until_enter(device=None):
+    recorder = Recorder(device).start()
+    input("Recording. Sing, then press Enter to stop.")
+    return recorder.stop()

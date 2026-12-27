@@ -26,3 +26,6 @@ voice2inst = "voice2inst.cli:main"
 
 [tool.setuptools]
 packages = ["voice2inst"]
+
+[tool.setuptools.package-data]
+voice2inst = ["*.html"]

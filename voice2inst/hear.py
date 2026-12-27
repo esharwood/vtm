@@ -199,7 +199,14 @@ class Listener:
         sung, start, pitch = self.model(seen)
         return sung[0].sigmoid().numpy(), start[0].sigmoid().numpy(), pitch[0].softmax(-1).numpy()
 
-    def notes(self, x, tracked=None):
-        """`tracked` is the (confidence, loudness) from features.analyze, if it is already at hand."""
-        conf, loud = tracked or ft.analyze(x)[1:]
-        return settle_ends(to_notes(*self.hear(x), self.settings), conf, loud)
+    def decide(self, heard, conf, loud, sensitivity=None):
+        """What was heard, as notes. A `sensitivity` from 0 (few, sure notes) to 1 (many) moves both cut-offs; 0.5 is the model's own."""
+        settings = dict(self.settings)
+        if sensitivity is not None:
+            shift = 0.5 - sensitivity
+            settings["start"] = float(np.clip(settings["start"] + 0.7 * shift, 0.05, 0.95))
+            settings["sung"] = float(np.clip(settings["sung"] + 0.4 * shift, 0.1, 0.9))
+        return settle_ends(to_notes(*heard, settings), conf, loud)
+
+    def notes(self, x):
+        return self.decide(self.hear(x), *ft.analyze(x)[1:])

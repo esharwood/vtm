@@ -152,6 +152,24 @@ def load_listener(path, sure=None):
     return listener
 
 
+def use_sliders(engine, args):
+    """The sliders saved on the `voice2inst sliders` page, unless the command says otherwise."""
+    from . import sliders
+
+    saved = sliders.load()
+    if args.sure is None:
+        engine.sensitivity = saved["sensitivity"] / 100
+    engine.pull = saved["correction"] / 100
+    if saved != sliders.DEFAULT:
+        print(f"Using your sliders: sensitivity {saved['sensitivity']}, pitch correction {saved['correction']}.")
+
+
+def cmd_sliders(args):
+    from . import sliders
+
+    sliders.serve(load_listener(Path(args.notes_model) if args.notes_model else BUILT_IN / "voice-notes.pt"), args.file, args.mic, not args.no_browser)
+
+
 def fit_to_take(engine, x):
     """Without a learned voice, measure loudness from the take itself, so quiet or loud recordings both work."""
     if not voice.PROFILE.exists() and not engine.is_drums and engine.model is None:
@@ -180,6 +198,7 @@ def cmd_sing(args):
         raise SystemExit(str(e))
     engine = Engine(voice.load(), None, args.transpose, midi=True, scale=scale,
                     listener=load_listener(Path(args.notes_model) if args.notes_model else BUILT_IN / "voice-notes.pt", args.sure))
+    use_sliders(engine, args)
     state = ableton.ask("status")
     if not state["midi"]:
         raise SystemExit("Select a MIDI track in Ableton first.")
@@ -219,6 +238,7 @@ def cmd_convert(args):
     x = ft.load_audio(src)
     if not engine.is_drums and args.notes_by == "model":
         engine.listener = load_listener(ears, args.sure)
+        use_sliders(engine, args)
     fit_to_take(engine, x)
     y, events = engine.run(x)
     base = Path(args.out) if args.out else src.with_name(f"{src.stem}-{args.instrument if audio else 'notes'}")
@@ -307,6 +327,11 @@ def main(argv=None):
     p.add_argument("--transpose", type=int, default=0, help="semitones to move the notes")
     p.add_argument("--sure", type=float, help="how sure to be, 0 to 1, that a new note starts: higher for fewer extra notes (default 0.5)")
     p.add_argument("--notes-model", help="your own trained note-finding model (.pt)")
+    p = add("sliders", cmd_sliders, "Open a page to record or load a take and adjust its notes by ear")
+    p.add_argument("file", nargs="?", help="a recording to start with")
+    p.add_argument("--mic")
+    p.add_argument("--notes-model", help="your own trained note-finding model (.pt)")
+    p.add_argument("--no-browser", action="store_true", help="print the address instead of opening it")
     p = add("live", cmd_live, "Play live into Ableton")
     p.add_argument("--mic")
     p.add_argument("--out", help="audio output device, e.g. BlackHole")

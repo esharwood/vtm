@@ -117,42 +117,66 @@ def _by_rules(f0, conf, loud, active, scale, snap):
     return notes, key, tuning
 
 
-def _by_model(found, scale, snap):
-    """Notes from the trained model, each moved to the nearest one the scale allows."""
+def _by_model(found, scale, pull):
+    """Notes from the trained model, each moved to a whole note.
+
+    `pull` is how strongly the key attracts them. At 0 every note goes to the
+    nearest semitone, at 1 always to a note in the key. In between, a note sung
+    clearly off the key stays there and a borderline one is drawn in.
+    """
     pitch = found[:, 2]
     # Long notes say more about the tuning and key than short ones.
     held = np.repeat(pitch, np.maximum((found[:, 1] - found[:, 0]) * 20, 1).astype(int))
     key = None
-    if scale is None and snap:
+    if scale is None and pull > 0:
         scale, key, tuning = find_key(held)
     else:
         tuning = _tuning(held)
-    choices = np.array([n for n in range(128) if scale is None or n % 12 in scale])
-    nearest = choices[np.abs((pitch - tuning)[:, None] - choices).argmin(1)]
-    return [(round(s * 100), round(e * 100), int(n)) for (s, e, _), n in zip(found, nearest)], key, tuning
+    choices = np.arange(128)
+    cost = np.abs((pitch - tuning)[:, None] - choices)
+    if scale is not None:
+        outside = np.array([n % 12 not in scale for n in choices])
+        cost = cost + outside * (1000 if pull >= 1 else pull)
+    return [(round(s * 100), round(e * 100), int(n)) for (s, e, _), n in zip(found, cost.argmin(1))], key, tuning
 
 
-def transcribe(x, profile, scale=None, snap=True, listener=None):
-    """Returns (notes, info). Each note is (start frame, end frame, midi note, level 0..1).
+class Take:
+    """One recording, listened to once. After that `notes` is quick, so its settings can be changed by ear."""
 
-    With a `listener` (see hear.py) the trained model finds the notes, otherwise rules do.
-    """
-    f0, conf, loud = ft.analyze(x)
-    active = (conf > 0.8) & (loud > profile["gate"])
-    if active.sum() < 5:
-        return [], {"key": None, "tuning": 0.0}
-    if listener is None:
-        spans, key, tuning = _by_rules(f0, conf, loud, active, scale, snap)
-    else:
-        found = listener.notes(x, (conf, loud))
-        # Drop anything heard only in the background, below this singer's quiet level.
-        found = found[[active[int(s * 100) : int(e * 100) + 3].any() for s, e, _ in found]] if len(found) else found
-        if not len(found):
-            return [], {"key": None, "tuning": 0.0}
-        spans, key, tuning = _by_model(found, scale, snap)
-    lo, hi = profile["loud_lo"], profile["loud_hi"]
-    notes = []
-    for s, e, n in spans:
-        level = np.percentile(loud[min(s + 2, len(loud) - 1) : e + 2], 80)
-        notes.append((s, e, n, float(np.clip((level - lo) / max(hi - lo, 1), 0, 1))))
-    return notes, {"key": key, "tuning": tuning}
+    def __init__(self, x, profile, listener=None):
+        self.profile, self.listener = profile, listener
+        self.f0, self.conf, self.loud = ft.analyze(x)
+        self.active = (self.conf > 0.8) & (self.loud > profile["gate"])
+        self.silent = self.active.sum() < 5
+        self.heard = None if listener is None or self.silent else listener.hear(x)
+
+    def notes(self, scale=None, pull=1.0, sensitivity=None):
+        """Returns (notes, info). Each note is (start frame, end frame, midi note, level 0..1).
+
+        `sensitivity` runs from 0 to 1, with 0.5 as the model's own setting.
+        """
+        nothing = [], {"key": None, "tuning": 0.0}
+        if self.silent:
+            return nothing
+        loud, active = self.loud, self.active
+        if self.listener is None:
+            spans, key, tuning = _by_rules(self.f0, self.conf, loud, active, scale, pull > 0)
+        else:
+            found = self.listener.decide(self.heard, self.conf, loud, sensitivity)
+            # Drop anything heard only in the background, below this singer's quiet level.
+            found = found[[active[int(s * 100) : int(e * 100) + 3].any() for s, e, _ in found]] if len(found) else found
+            if not len(found):
+                return nothing
+            spans, key, tuning = _by_model(found, scale, pull)
+        lo, hi = self.profile["loud_lo"], self.profile["loud_hi"]
+        notes = []
+        for s, e, n in spans:
+            level = np.percentile(loud[min(s + 2, len(loud) - 1) : e + 2], 80)
+            notes.append((s, e, n, float(np.clip((level - lo) / max(hi - lo, 1), 0, 1))))
+        return notes, {"key": key, "tuning": tuning}
+
+
+def transcribe(x, profile, scale=None, snap=True, listener=None, pull=None, sensitivity=None):
+    """Take(...).notes(...) in one go. With a `listener` (see hear.py) the trained model finds the notes, otherwise rules do."""
+    pull = (1.0 if snap else 0.0) if pull is None else pull
+    return Take(x, profile, listener).notes(scale, pull, sensitivity)
