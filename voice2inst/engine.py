@@ -17,8 +17,9 @@ class Engine:
     note players (piano, guitar, synths) and drums.
     """
 
-    def __init__(self, profile, instrument=None, transpose=None, midi=False, scale=None, bend_range=0, gain_db=0.0, response="normal", tune=0.6, drums=None):
+    def __init__(self, profile, instrument=None, transpose=None, midi=False, scale=None, bend_range=0, gain_db=0.0, response="normal", tune=0.6, drums=None, listener=None):
         self.profile = profile
+        self.listener = listener  # finds the notes in recordings; without one, rules do
         self.model, self.meta = instrument or (None, None)
         self.plays_notes = getattr(self.model, "kind", None) == "notes"
         self.is_drums = drums is not None
@@ -177,7 +178,7 @@ class Engine:
 
     def _run_notes(self, x, n, tail):
         """With the whole take at hand, find the notes first, then play them."""
-        notes, self.info = transcribe(x, self.profile, self._untransposed_scale())
+        notes, self.info = transcribe(x, self.profile, self._untransposed_scale(), listener=self.listener)
         events = []
         for start, end, note, level in notes:
             note += self.transpose
