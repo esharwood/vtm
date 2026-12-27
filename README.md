@@ -44,7 +44,42 @@ Make your own kick, snare and hi-hat sounds about eight times each. It trains a 
 tells you how reliably it can tell them apart. Without this it uses general rules: "b" is a kick, "k" a snare,
 "ts" a hi-hat.
 
-## Play into Ableton
+## Sing a clip into Ableton
+
+Sing, stop, and the notes appear as a clip on the track you selected. This uses the trained model, so it is the most
+accurate way in. It needs Live 10.1.13 or newer, any edition. Set it up once:
+
+1. `voice2inst install-ableton`
+2. Restart Ableton. In Preferences > Link/MIDI, choose `Voice2Inst` under Control Surface. Leave Input and Output as None.
+
+Then, each time:
+
+1. In Ableton, put an instrument on a MIDI track and select that track.
+2. For notes that sit on the grid, turn on the metronome and press play. Wear headphones.
+3. Run `voice2inst sing`. Press Enter to record, sing, and press Enter to stop.
+
+The clip goes in the highlighted slot if it is empty, otherwise the first empty one, in Session View. If Ableton was playing, the clip starts on the
+bar line before you sang; if not, it starts at your first note. Timing stays as you sang it, so quantize it in
+Ableton (Cmd+U) if you want it tighter. Undo removes the clip.
+
+The script in Ableton only accepts connections from your own computer.
+
+## Set it by ear with sliders
+
+```sh
+voice2inst sliders              # or: voice2inst sliders take.wav
+```
+
+This opens a page on your own computer. Record a take or open one, then move the sliders and watch and hear the notes change:
+
+- **Sensitivity**: how easily a sound counts as a note. 50 is the normal setting.
+- **Pitch correction**: how strongly each note is pulled into the key. At 0 it goes to the nearest note to what you
+  sang, at 100 it is always in the key.
+
+From there you can save a MIDI file or send the clip to Ableton. Your slider positions are remembered, and `sing`
+and `convert` use them too.
+
+## Play into Ableton live
 
 Wear headphones, or the mic will hear the instrument.
 
@@ -87,7 +122,8 @@ the older hand-written rules, `--sure 0.6` for fewer extra notes (`0.4` to catch
 ## The voice-to-notes model
 
 A recording is turned into a picture of its pitches and a picture of its rhythm. A small network looks at both and
-says, every 10 ms, whether a note is being sung, whether one starts, and which pitch it is. `voice2inst/hear.py`
+says, every 10 ms, whether a note is being sung, whether one starts, and which pitch it is. Each note then ends where the pitch tracker
+hears the voice stop. `voice2inst/hear.py`
 has the whole thing.
 
 It learned from 45 hours of people singing "da da da" along to a melody (HumTrans) and 5 hours of children's songs.
@@ -101,7 +137,7 @@ Scores are the share of notes that are right, balancing missed notes against inv
 "A person" is how well the two people who marked the songs by hand agree with each other. The model can edge past
 that because its score is averaged over both of them. On the hummed test the singers are new to the model, but it had
 heard other people sing the same tunes. On the songs it misses 20 of every 100 notes and adds 14 nobody marked.
-Note lengths are its weakest point: 0.56, against 0.64 between the two people.
+Counting only notes that also end in the right place, it scores 0.62, against 0.64 between the two people.
 
 "Da da da" has a new syllable on every note, so slurred notes were often missed. Training now bends some held notes
 into slurs (`slurs` in `hearer.toml`) and adds small wobbles that should not count as notes (`wobbles`).

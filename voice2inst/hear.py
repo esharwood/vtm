@@ -7,7 +7,8 @@ It works in three steps:
    which shows where syllables begin.
 2. `Hearer`, a small neural network, looks at the pictures and says for every
    10 ms: is a note being sung, does one start here, and which pitch is it?
-3. `to_notes` joins those answers into notes.
+3. `to_notes` joins those answers into notes, and `settle_ends` ends each one
+   where the voice stops.
 
 The network is trained by tools/train_hearer.py. Nothing in it comes from
 anyone else's model.
@@ -32,6 +33,8 @@ BANDS = 48  # rows in the sharp-in-time picture
 PITCHES = 52 * STEPS  # rows that can be a sung note: A1 to C#6
 RANGE_DB = 80.0
 HARMONICS = [round(12 * STEPS * np.log2(h)) for h in (0.5, 1, 2, 3, 4, 5, 6)]
+NEAR_END = 15  # frames either side of a note's end in which to look for the real one
+FADED = 20.0  # dB below its loudest moment at which a note counts as over
 LOOKS = (3, 6, 12)  # how far each way (frames) to look for a change of pitch
 # Cut-off points used when a model file has none of its own, chosen on singers the model never trained on.
 DECODE = dict(start=0.5, sung=0.4, shortest=6, faint=0.2)
@@ -154,6 +157,32 @@ def to_notes(sung, start, pitch, settings=DECODE):
     return np.array(notes).reshape(-1, 3)
 
 
+def settle_ends(notes, conf, loud):
+    """Moves each note's end to where the voice really stops. Adds and removes no notes, and leaves starts alone.
+
+    The network is good at starts but vague about ends. The pitch tracker sees
+    them sharply: its confidence collapses as soon as the voice lets go. Only the
+    last moments of a note are searched, so a consonant in the middle cannot cut it short.
+    """
+    notes = notes.copy()
+    last = len(conf) - 1
+    for i, (s, e, _) in enumerate(notes):
+        a, b = round(s * 100), round(e * 100)
+        limit = min(b + NEAR_END, last, round(notes[i + 1, 0] * 100) if i + 1 < len(notes) else last)
+        if b <= a or a + 1 >= last:
+            continue
+        # The tracker looks back in time, so what it says about frame t is one row later.
+        held = (conf[1:] > 0.8) & (loud[1:] > loud[a + 1 : b + 1].max() - FADED)
+        end, quiet = limit, 0
+        for t in range(max(a + 6, b - NEAR_END), limit):
+            quiet = 0 if held[t] else quiet + 1
+            if quiet == 3:
+                end = t - 2
+                break
+        notes[i, 1] = max(end, a + 5) / 100
+    return notes
+
+
 class Listener:
     """A trained model, ready to use on recordings."""
 
@@ -170,5 +199,14 @@ class Listener:
         sung, start, pitch = self.model(seen)
         return sung[0].sigmoid().numpy(), start[0].sigmoid().numpy(), pitch[0].softmax(-1).numpy()
 
+    def decide(self, heard, conf, loud, sensitivity=None):
+        """What was heard, as notes. A `sensitivity` from 0 (few, sure notes) to 1 (many) moves both cut-offs; 0.5 is the model's own."""
+        settings = dict(self.settings)
+        if sensitivity is not None:
+            shift = 0.5 - sensitivity
+            settings["start"] = float(np.clip(settings["start"] + 0.7 * shift, 0.05, 0.95))
+            settings["sung"] = float(np.clip(settings["sung"] + 0.4 * shift, 0.1, 0.9))
+        return settle_ends(to_notes(*heard, settings), conf, loud)
+
     def notes(self, x):
-        return to_notes(*self.hear(x), self.settings)
+        return self.decide(self.hear(x), *ft.analyze(x)[1:])

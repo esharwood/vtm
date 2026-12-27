@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice to notes</title>
+<style>
+  :root { --bg:#f3f4f1; --panel:#fff; --ink:#1c2321; --soft:#5d6a66; --line:#d9ddd8; --note:#1f7a68; --sung:#d9622b; --go:#b3341f; --key:#eceeea; color-scheme:light; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161a19; --panel:#1f2523; --ink:#e8ece9; --soft:#9aa7a2; --line:#343c39; --note:#4db79f; --sung:#f0905c; --go:#e2674f; --key:#1a1f1d; color-scheme:dark; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 -apple-system, "Helvetica Neue", system-ui, sans-serif; }
+  main { max-width:1040px; margin:0 auto; padding:28px 24px 48px; display:grid; gap:20px; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+  h1 { font-size:22px; margin:0 auto 0 0; font-weight:650; letter-spacing:-.01em; }
+  button, .file { font:inherit; font-weight:550; padding:9px 16px; border-radius:7px; border:1px solid var(--line); background:var(--panel); color:var(--ink); cursor:pointer; }
+  button:hover:not(:disabled), .file:hover { border-color:var(--soft); }
+  button:disabled { opacity:.45; cursor:default; }
+  button:focus-visible, input:focus-visible, .file:focus-within { outline:3px solid color-mix(in srgb, var(--note) 55%, transparent); outline-offset:2px; }
+  #record { background:var(--go); border-color:var(--go); color:#fff; min-width:104px; }
+  @media (prefers-color-scheme: dark) { #record { color:#1a0f0c; } }
+  .file input { position:absolute; width:1px; height:1px; opacity:0; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+  .sliders { display:grid; grid-template-columns:1fr 1fr; }
+  .sliders > div { padding:18px 22px 20px; }
+  .sliders > div + div { border-left:1px solid var(--line); }
+  .top { display:flex; justify-content:space-between; font-weight:600; }
+  output { font-variant-numeric:tabular-nums; }
+  input[type=range] { width:100%; margin:12px 0 4px; accent-color:var(--note); height:24px; }
+  .ends { display:flex; justify-content:space-between; color:var(--soft); font-size:14px; }
+  .roll { overflow:hidden; }
+  .bar { display:flex; flex-wrap:wrap; gap:6px 18px; padding:12px 18px; border-bottom:1px solid var(--line); font-size:14px; color:var(--soft); }
+  .bar strong { color:var(--ink); font-weight:600; }
+  .bar .legend { margin-left:auto; display:flex; gap:16px; }
+  .legend i { display:inline-block; width:16px; height:8px; border-radius:2px; background:var(--note); margin-right:6px; }
+  .legend i.sung { height:3px; background:var(--sung); vertical-align:middle; }
+  .scroll { overflow-x:auto; position:relative; }
+  canvas { display:block; }
+  .empty { padding:90px 24px; text-align:center; color:var(--soft); }
+  footer { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
+  footer .gap { margin-left:auto; }
+  label.bpm { color:var(--soft); font-size:14px; }
+  label.bpm input { font:inherit; font-size:16px; width:76px; padding:7px 8px; margin-left:6px; border:1px solid var(--line); border-radius:7px; background:var(--panel); color:var(--ink); }
+  #say { min-height:24px; margin:0; }
+  #say.bad { color:var(--go); }
+  @media (max-width:640px) { main { padding:18px 16px 40px; } .sliders { grid-template-columns:1fr; } .sliders > div + div { border-left:0; border-top:1px solid var(--line); } h1 { width:100%; } footer .gap { margin-left:0; } .bar .legend { margin-left:0; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Voice to notes</h1>
+    <label class="file">Open a recording<input id="file" type="file" accept="audio/*"></label>
+    <button id="record">Record</button>
+  </header>
+
+  <section class="sliders" aria-label="Sliders">
+    <div>
+      <div class="top"><label for="sensitivity">Sensitivity</label><output id="sensitivity-value" for="sensitivity"></output></div>
+      <input id="sensitivity" type="range" min="0" max="100" step="1">
+      <div class="ends"><span>Only clear notes</span><span>Catch faint ones too</span></div>
+    </div>
+    <div>
+      <div class="top"><label for="correction">Pitch correction</label><output id="correction-value" for="correction"></output></div>
+      <input id="correction" type="range" min="0" max="100" step="1">
+      <div class="ends"><span>Nearest note to what you sang</span><span>Always in key</span></div>
+    </div>
+  </section>
+
+  <section class="roll" aria-label="Notes">
+    <div class="bar"><span id="count"><strong>No take yet</strong></span><span id="key"></span>
+      <span class="legend"><span><i></i>Notes</span><span><i class="sung"></i>Your voice</span></span></div>
+    <div class="scroll" id="scroll" hidden tabindex="0" aria-label="Notes over time"><canvas id="roll"></canvas></div>
+    <div class="empty" id="empty">Record yourself singing, or open a recording. Your notes will show up here.</div>
+  </section>
+
+  <footer>
+    <button id="play" disabled>Play notes</button>
+    <button id="voice" disabled>Play voice</button>
+    <label class="bpm gap">MIDI file tempo<input id="bpm" type="number" min="20" max="999" value="120"></label>
+    <button id="midi" disabled>Save MIDI</button>
+    <button id="send" disabled>Send to Ableton</button>
+  </footer>
+  <p id="say" role="status"></p>
+</main>
+<script>
+const $ = id => document.getElementById(id), TOKEN = "{{TOKEN}}";
+const NAMES = "C C# D Eb E F F# G Ab A Bb B".split(" ");
+let take = null, recording = false, audio = null, playing = null, voice = null, latest = 0, timer = 0;
+
+async function call(path, body, raw) {
+  let r;
+  try { r = await fetch(path, { method:"POST", headers:{ "X-Token":TOKEN }, body: body instanceof Blob ? body : JSON.stringify(body || {}) }); }
+  catch { throw new Error("The program has stopped. Run voice2inst sliders again and reload this page."); }
+  if (!r.ok) throw new Error((await r.json()).error);
+  return raw ? r.blob() : r.json();
+}
+function say(text, bad) { $("say").textContent = text || ""; $("say").className = bad ? "bad" : ""; }
+async function trying(work) { try { await work(); } catch (e) { say(e.message, true); } }
+
+function labels() { for (const k of ["sensitivity", "correction"]) $(k + "-value").textContent = $(k).value; }
+function sliders() { return { sensitivity:+$("sensitivity").value, correction:+$("correction").value }; }
+
+function show(t) {
+  take = t; voice = null; stop();
+  $("scroll").hidden = !t; $("empty").hidden = !!t;
+  refresh();
+}
+function refresh() {
+  const n = take ? take.notes.length : 0;
+  for (const id of ["play", "midi", "send"]) $(id).disabled = !n || recording;
+  $("voice").disabled = !take || recording;
+  if (!take) return;
+  $("count").innerHTML = "<strong></strong>"; $("count").firstChild.textContent = n + (n === 1 ? " note" : " notes");
+  $("key").textContent = take.key ? "Key: " + take.key : "";
+  draw();
+}
+
+function draw(at) {
+  const css = getComputedStyle(document.documentElement), color = n => css.getPropertyValue(n).trim();
+  const sung = take.line.filter(v => v !== null).map(v => v - take.tuning), used = take.notes.map(n => n[2]).concat(sung.length ? [] : [60]);
+  const sorted = sung.slice().sort((a, b) => a - b);
+  if (sorted.length) used.push(sorted[Math.floor(sorted.length * .02)], sorted[Math.floor(sorted.length * .98)]);
+  const low = Math.floor(Math.min(...used)) - 2, high = Math.ceil(Math.max(...used)) + 2, row = Math.max(Math.min(340 / (high - low + 1), 22), 11);
+  const left = 44, width = Math.max($("scroll").clientWidth, left + take.seconds * 60), height = Math.round((high - low + 1) * row) + 24, scale = (width - left - 12) / take.seconds;
+  const c = $("roll"), dpr = Math.min(window.devicePixelRatio || 1, 16000 / width);
+  if (c.width !== Math.round(width * dpr) || c.height !== Math.round(height * dpr)) { c.width = width * dpr; c.height = height * dpr; c.style.width = width + "px"; c.style.height = height + "px"; }
+  const g = c.getContext("2d"), x = t => left + t * scale, y = p => (high - p + .5) * row;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, width, height);
+  g.font = "12px -apple-system, system-ui, sans-serif"; g.textBaseline = "middle";
+  for (let p = low; p <= high; p++) {
+    if ([1, 3, 6, 8, 10].includes((p % 12 + 12) % 12)) { g.fillStyle = color("--key"); g.fillRect(left, y(p) - row / 2, width, row); }
+    else if (row >= 13 || p % 12 === 0) { g.fillStyle = color("--soft"); g.fillText(NAMES[p % 12] + (Math.floor(p / 12) - 1), 10, y(p)); }
+  }
+  g.fillStyle = color("--soft");
+  const every = scale > 45 ? 1 : 5;
+  for (let t = 0; t <= take.seconds; t += every) { g.fillRect(x(t), height - 24, 1, 5); g.fillText(t + "s", x(t) + 4, height - 10); }
+  g.fillStyle = color("--note");
+  for (const [s, e, p, v] of take.notes) { g.globalAlpha = .45 + .55 * v; g.beginPath(); g.roundRect(x(s), y(p) - row / 2 + 1, Math.max((e - s) * scale - 1.5, 2), row - 2, 3); g.fill(); }
+  g.globalAlpha = 1; g.strokeStyle = color("--sung"); g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
+  let pen = false, was = 0;
+  take.line.forEach((v, i) => {
+    if (v === null) { pen = false; return; }
+    const p = v - take.tuning;
+    if (pen && Math.abs(p - was) < 4) g.lineTo(x(i * take.step), y(p)); else g.moveTo(x(i * take.step), y(p));
+    pen = true; was = p;
+  });
+  g.stroke();
+  if (at !== undefined) {
+    g.fillStyle = color("--ink"); g.fillRect(x(at), 0, 2, height - 24);
+    const box = $("scroll"), px = x(at);
+    if (px > box.scrollLeft + box.clientWidth - 40 || px < box.scrollLeft) box.scrollLeft = px - 60;
+  }
+}
+
+function stop() {
+  if (!playing) return;
+  const p = playing; playing = null;
+  cancelAnimationFrame(p.frame); p.out.gain.setTargetAtTime(0, audio.currentTime, .02);
+  setTimeout(() => p.out.disconnect(), 200);
+  p.button.textContent = p.label; if (take) draw();
+}
+async function play(button, fill) {
+  const again = playing && playing.button === button;
+  stop(); if (again) return;
+  audio = audio || new AudioContext(); await audio.resume();
+  const out = audio.createGain(); out.connect(audio.destination);
+  const begin = audio.currentTime + .08, current = playing = { button, out, label:button.textContent, frame:0 };
+  button.textContent = "Stop"; await fill(out, begin);
+  const tick = () => {
+    if (playing !== current) return;
+    const t = audio.currentTime - begin;
+    if (t > take.seconds + .3) return stop();
+    draw(Math.max(t, 0)); current.frame = requestAnimationFrame(tick);
+  };
+  tick();
+}
+function pluck(out, begin) {
+  for (const [s, e, p, v] of take.notes) for (const [times, size] of [[1, .22], [2, .07], [3, .03]]) {
+    const o = audio.createOscillator(), g = audio.createGain(), a = begin + s, b = begin + e;
+    o.type = "triangle"; o.frequency.value = 440 * 2 ** ((p - 69) / 12) * times;
+    g.gain.setValueAtTime(0, a); g.gain.linearRampToValueAtTime(size * (.4 + .6 * v), a + .006);
+    g.gain.setTargetAtTime(size * .3, a + .01, .35 / times); g.gain.setTargetAtTime(0, b, .05);
+    o.connect(g).connect(out); o.start(a); o.stop(b + .4);
+  }
+}
+
+$("play").onclick = () => trying(() => play($("play"), pluck));
+$("voice").onclick = () => trying(async () => {
+  audio = audio || new AudioContext();
+  voice = voice || await audio.decodeAudioData(await (await call("/voice", null, true)).arrayBuffer());
+  await play($("voice"), (out, begin) => { const s = audio.createBufferSource(); s.buffer = voice; s.connect(out); s.start(begin); });
+});
+
+async function adjust() {
+  const mine = ++latest;
+  await trying(async () => {
+    const r = await call("/notes", sliders());
+    if (mine === latest && take && !recording) { const replay = playing && playing.button === $("play"); if (replay) stop(); Object.assign(take, r); refresh(); if (replay && r.notes.length) await play($("play"), pluck); }
+  });
+}
+for (const k of ["sensitivity", "correction"]) $(k).oninput = () => { labels(); clearTimeout(timer); timer = setTimeout(adjust, 40); };
+
+$("record").onclick = () => trying(async () => {
+  $("record").disabled = true; say(""); stop();
+  try {
+    if (!recording) { await call("/record"); recording = true; $("record").textContent = "Stop"; say("Recording. Sing, then press Stop."); refresh(); }
+    else { recording = false; $("record").textContent = "Record"; say("Listening to your take…"); show(await call("/stop")); say(take.notes.length ? "" : "No notes heard. Try raising the sensitivity.", !take.notes.length); }
+  } finally { $("record").disabled = false; refresh(); }
+});
+$("file").onchange = () => trying(async () => {
+  const f = $("file").files[0]; $("file").value = ""; if (!f) return;
+  say("Listening to " + f.name + "…"); show(await call("/open", f)); say("");
+});
+$("midi").onclick = () => trying(async () => {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(await call("/midi", { bpm:+$("bpm").value }, true)); a.download = "voice.mid"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000); say("Saved voice.mid to your downloads.");
+});
+$("send").onclick = () => trying(async () => { const r = await call("/send"); say(`Added to “${r.track}”, slot ${r.slot}.`); });
+addEventListener("resize", () => take && draw());
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => take && draw());
+trying(async () => {
+  const s = await call("/start");
+  $("sensitivity").value = s.sliders.sensitivity; $("correction").value = s.sliders.correction; labels();
+  recording = s.recording; if (recording) { $("record").textContent = "Stop"; say("Recording. Sing, then press Stop."); }
+  show(s.take);
+});
+</script>
+</body>
+</html>

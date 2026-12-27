@@ -33,6 +33,21 @@ def test_a_faint_start_counts_only_where_the_pitch_really_changes():
     assert len(hear.to_notes(sung, start, pitch)) == 1
 
 
+def test_ends_move_to_where_the_voice_stops():
+    conf, loud = np.full(300, 0.95), np.full(300, -20.0)
+    conf[111:], loud[111:] = 0.2, -60  # voice stops at 1.10 s
+    conf[41:45] = 0.3  # a consonant, too far from the end to matter
+    for guess in (1.0, 1.1, 1.2):
+        got = hear.settle_ends(np.array([[0.2, guess, 60.0]]), conf, loud)
+        assert np.allclose(got, [[0.2, 1.1, 60]], atol=0.011)
+
+
+def test_ends_never_run_into_the_next_note():
+    conf, loud = np.full(300, 0.95), np.full(300, -20.0)
+    got = hear.settle_ends(np.array([[0.2, 0.95, 60.0], [1.0, 2.0, 62.0]]), conf, loud)
+    assert got[0, 1] <= 1.0 and got[1, 1] <= 3.0 and (got[:, 0] == [0.2, 1.0]).all()
+
+
 def test_slips_are_not_notes():
     assert len(hear.to_notes(*answers([(20, 23, 60)], 100))) == 0
 
