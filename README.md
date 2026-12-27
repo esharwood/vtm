@@ -44,7 +44,27 @@ Make your own kick, snare and hi-hat sounds about eight times each. It trains a 
 tells you how reliably it can tell them apart. Without this it uses general rules: "b" is a kick, "k" a snare,
 "ts" a hi-hat.
 
-## Play into Ableton
+## Sing a clip into Ableton
+
+Sing, stop, and the notes appear as a clip on the track you selected. This uses the trained model, so it is the most
+accurate way in. It needs Live 10.1.13 or newer, any edition. Set it up once:
+
+1. `voice2inst install-ableton`
+2. Restart Ableton. In Preferences > Link/MIDI, choose `Voice2Inst` under Control Surface. Leave Input and Output as None.
+
+Then, each time:
+
+1. In Ableton, put an instrument on a MIDI track and select that track.
+2. For notes that sit on the grid, turn on the metronome and press play. Wear headphones.
+3. Run `voice2inst sing`. Press Enter to record, sing, and press Enter to stop.
+
+The clip goes in the highlighted slot if it is empty, otherwise the first empty one, in Session View. If Ableton was playing, the clip starts on the
+bar line before you sang; if not, it starts at your first note. Timing stays as you sang it, so quantize it in
+Ableton (Cmd+U) if you want it tighter. Undo removes the clip.
+
+The script in Ableton only accepts connections from your own computer.
+
+## Play into Ableton live
 
 Wear headphones, or the mic will hear the instrument.
 

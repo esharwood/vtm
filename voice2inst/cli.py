@@ -141,6 +141,67 @@ def cmd_train(args):
         print(f"Play the neural version with: voice2inst live -i {args.name} --engine neural")
 
 
+def load_listener(path, sure=None):
+    if not path.exists():
+        raise SystemExit(f"There is no note-finding model at {path}. Use --notes-by rules instead.")
+    from .hear import Listener
+
+    listener = Listener(path)
+    if sure is not None:
+        listener.settings["start"] = sure
+    return listener
+
+
+def fit_to_take(engine, x):
+    """Without a learned voice, measure loudness from the take itself, so quiet or loud recordings both work."""
+    if not voice.PROFILE.exists() and not engine.is_drums and engine.model is None:
+        try:
+            engine.profile = voice.learn(x)
+        except ValueError:
+            pass  # too short to measure; the generic voice will do
+
+
+def cmd_install_ableton(args):
+    from . import ableton
+
+    print(f"Installed in {ableton.install(args.library)}\n"
+          "Now restart Ableton, open Preferences > Link/MIDI, and choose Voice2Inst under Control Surface.\n"
+          "Leave its Input and Output as None. Then select a MIDI track and run: voice2inst sing")
+
+
+def cmd_sing(args):
+    from . import ableton
+    from .engine import Engine
+    from .notes import parse_scale
+
+    try:
+        scale = parse_scale(args.scale)
+    except ValueError as e:
+        raise SystemExit(str(e))
+    engine = Engine(voice.load(), None, args.transpose, midi=True, scale=scale,
+                    listener=load_listener(Path(args.notes_model) if args.notes_model else BUILT_IN / "voice-notes.pt", args.sure))
+    state = ableton.ask("status")
+    if not state["midi"]:
+        raise SystemExit("Select a MIDI track in Ableton first.")
+    print(f"Ableton is at {state['tempo']:g} BPM with '{state['track']}' selected."
+          + ("" if state["playing"] else " Press play there first if you want to sing to its metronome."))
+    take = 1
+    while True:
+        if input("Press Enter to record, or type q and Enter to quit. ").strip().lower() == "q":
+            return
+        x, began = ableton.record_until_enter(args.mic)
+        state = ableton.ask("status")
+        fit_to_take(engine, x)
+        _, events = engine.run(x)
+        notes, beats = ableton.to_clip(events, state, began)
+        if not notes:
+            print("No notes heard in that one.")
+            continue
+        where = ableton.ask("clip", notes=notes, beats=beats, name=f"Voice {take}")
+        print(f"Added {len(notes)} notes to '{where['track']}', slot {where['slot']}.")
+        take += 1
+
+
 def tempo(text):
     bpm = float(text)
     if not 20 <= bpm <= 999:  # the range Ableton allows
@@ -155,15 +216,11 @@ def cmd_convert(args):
     audio, midi = args.output != "midi", args.output != "audio"
     engine = build_engine(args, midi, audio)
     ears = Path(args.notes_model) if args.notes_model else BUILT_IN / "voice-notes.pt"
+    x = ft.load_audio(src)
     if not engine.is_drums and args.notes_by == "model":
-        if not ears.exists():
-            raise SystemExit(f"There is no note-finding model at {ears}. Use --notes-by rules instead.")
-        from .hear import Listener
-
-        engine.listener = Listener(ears)
-        if args.sure is not None:
-            engine.listener.settings["start"] = args.sure
-    y, events = engine.run(ft.load_audio(src))
+        engine.listener = load_listener(ears, args.sure)
+    fit_to_take(engine, x)
+    y, events = engine.run(x)
     base = Path(args.out) if args.out else src.with_name(f"{src.stem}-{args.instrument if audio else 'notes'}")
     if audio:
         sf.write(f"{base}.wav", y, ft.SR, subtype="PCM_24")
@@ -242,6 +299,14 @@ def main(argv=None):
     p.add_argument("--sure", type=float, help="how sure to be, 0 to 1, that a new note starts: higher for fewer extra notes, lower to catch more (default 0.5)")
     p.add_argument("--notes-model", help="your own trained note-finding model (.pt)")
     shared(p)
+    p = add("install-ableton", cmd_install_ableton, "Set up Ableton Live to receive clips (once)")
+    p.add_argument("--library", help="your Ableton User Library folder, if it is not in the usual place")
+    p = add("sing", cmd_sing, "Sing, stop, and the notes appear as a clip in Ableton")
+    p.add_argument("--mic")
+    p.add_argument("--scale", help="snap notes, e.g. 'A minor' or 'chromatic' (default: found from the take)")
+    p.add_argument("--transpose", type=int, default=0, help="semitones to move the notes")
+    p.add_argument("--sure", type=float, help="how sure to be, 0 to 1, that a new note starts: higher for fewer extra notes (default 0.5)")
+    p.add_argument("--notes-model", help="your own trained note-finding model (.pt)")
     p = add("live", cmd_live, "Play live into Ableton")
     p.add_argument("--mic")
     p.add_argument("--out", help="audio output device, e.g. BlackHole")
