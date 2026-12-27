@@ -74,3 +74,17 @@ def test_trained_model_hears_a_melody():
     x = sing(MELODY)
     notes, _ = transcribe(x, voice.learn(x), listener=hear.Listener(BUILT_IN / "voice-notes.pt"))
     assert [n[2] for n in notes] == [m for m, _ in MELODY]
+
+
+@pytest.mark.parametrize("bpm", [73.5, 95, 120])
+def test_tempo_moves_the_beats_but_not_the_timing(tmp_path, bpm):
+    import mido
+
+    from voice2inst.notes import write_midi
+
+    write_midi(tmp_path / "a.mid", [(100, ("on", 60, 90)), (250, ("off", 60))], 0, bpm)
+    file = mido.MidiFile(tmp_path / "a.mid")
+    notes = [m for m in file if m.type.startswith("note")]
+    assert np.allclose([m.time for m in notes], [1.0, 1.5], atol=0.002)  # still seconds as sung
+    ticks = [m.time for m in file.tracks[0] if m.type.startswith("note")]
+    assert abs(ticks[0] / 480 - bpm / 60) < 0.002  # one second is this many beats

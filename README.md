@@ -78,6 +78,9 @@ Converting a recording gives cleaner notes than playing live, because it can loo
 tuning and key, and absorbs slides into the notes around them. Use `--scale` to choose the key yourself, or
 `--scale chromatic` to allow every note.
 
+Add `--tempo 95` with your Ableton project's tempo, so the notes line up with the recording. The timing stays as you
+sang it: this sets where the beats fall, it does not move notes onto the grid. Without it the file is at 120 BPM.
+
 The notes are found by our own trained model, `models/voice-notes.pt`. Add `--notes-by rules` to compare it with
 the older hand-written rules, `--sure 0.6` for fewer extra notes (`0.4` to catch more, normally 0.5), or `--notes-model my.pt` to use one you trained. Live playing still uses the rules.
 

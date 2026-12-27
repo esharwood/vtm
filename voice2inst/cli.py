@@ -141,6 +141,13 @@ def cmd_train(args):
         print(f"Play the neural version with: voice2inst live -i {args.name} --engine neural")
 
 
+def tempo(text):
+    bpm = float(text)
+    if not 20 <= bpm <= 999:  # the range Ableton allows
+        raise argparse.ArgumentTypeError("use a tempo from 20 to 999 BPM")
+    return bpm
+
+
 def cmd_convert(args):
     from .notes import write_midi
 
@@ -166,7 +173,7 @@ def cmd_convert(args):
         if key:
             print(f"Key: {key} (before transposing). Set another with --scale.")
     if midi:
-        write_midi(f"{base}.mid", events, args.bend)
+        write_midi(f"{base}.mid", events, args.bend, args.tempo)
         print(f"Wrote {base}.mid ({sum(e[0] == 'on' for _, e in events)} notes)")
 
 
@@ -230,6 +237,7 @@ def main(argv=None):
     p = add("convert", cmd_convert, "Convert a voice recording to files")
     p.add_argument("file")
     p.add_argument("--out", help="output path without extension")
+    p.add_argument("--tempo", type=tempo, default=120, help="your Ableton project's tempo in BPM, so the notes line up with the recording (default 120)")
     p.add_argument("--notes-by", choices=["model", "rules"], default="model", help="find the notes with the trained model or the older hand-written rules")
     p.add_argument("--sure", type=float, help="how sure to be, 0 to 1, that a new note starts: higher for fewer extra notes, lower to catch more (default 0.5)")
     p.add_argument("--notes-model", help="your own trained note-finding model (.pt)")
