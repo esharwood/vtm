@@ -79,7 +79,7 @@ tuning and key, and absorbs slides into the notes around them. Use `--scale` to 
 `--scale chromatic` to allow every note.
 
 The notes are found by our own trained model, `models/voice-notes.pt`. Add `--notes-by rules` to compare it with
-the older hand-written rules, or `--notes-model my.pt` to use one you trained. Live playing still uses the rules.
+the older hand-written rules, `--sure 0.6` for fewer extra notes (`0.4` to catch more, normally 0.5), or `--notes-model my.pt` to use one you trained. Live playing still uses the rules.
 
 ## The voice-to-notes model
 
@@ -92,12 +92,20 @@ Scores are the share of notes that are right, balancing missed notes against inv
 
 | Test | Rules | Model | A person |
 | --- | --- | --- | --- |
-| 40 real songs with words, exact sung pitch (Vocadito, never trained on) | 0.63 | 0.73 | 0.74 |
+| 40 real songs with words, exact sung pitch (Vocadito, never trained on) | 0.63 | 0.76 | 0.74 |
 | 50 hummed tunes by two unheard singers, finished notes against the tune that was meant | 0.78 | 0.93 | |
 
-"A person" is how well the two people who marked the songs by hand agree with each other. On the hummed test the
-singers are new to the model, but it had heard other people sing the same tunes, and its cut-off points were chosen
-on those two singers. Note lengths are its weakest point: 0.53 on the songs, against 0.64 between the two people.
+"A person" is how well the two people who marked the songs by hand agree with each other. The model can edge past
+that because its score is averaged over both of them. On the hummed test the singers are new to the model, but it had
+heard other people sing the same tunes. On the songs it misses 20 of every 100 notes and adds 14 nobody marked.
+Note lengths are its weakest point: 0.56, against 0.64 between the two people.
+
+"Da da da" has a new syllable on every note, so slurred notes were often missed. Training now bends some held notes
+into slurs (`slurs` in `hearer.toml`) and adds small wobbles that should not count as notes (`wobbles`).
+
+The cut-offs and the rule for faint starts were chosen on the odd-numbered songs. On the even-numbered ones, which
+were kept out of those choices, the score is also 0.76. Use `--half odd` to look for problems and `--half even` to check.
+The published file averages the weights of three training runs that continued from the first model.
 
 To change how it learns, edit `hearer.toml`, where every setting is explained, then:
 

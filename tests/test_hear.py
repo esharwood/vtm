@@ -25,6 +25,14 @@ def test_answers_become_notes_including_repeats():
     assert np.allclose(got, [[0.2, 0.5, 60], [0.5, 0.9, 60], [1.0, 1.4, 64]], atol=0.02)
 
 
+def test_a_faint_start_counts_only_where_the_pitch_really_changes():
+    sung, start, pitch = answers([(20, 60, 60), (60, 100, 62)], 150)
+    start[58:63] = 0.1, 0.2, 0.3, 0.2, 0.1
+    assert [round(n[2]) for n in hear.to_notes(sung, start, pitch)] == [60, 62]
+    sung, _, pitch = answers([(20, 60, 60), (60, 100, 60)], 150)
+    assert len(hear.to_notes(sung, start, pitch)) == 1
+
+
 def test_slips_are_not_notes():
     assert len(hear.to_notes(*answers([(20, 23, 60)], 100))) == 0
 

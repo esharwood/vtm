@@ -6,8 +6,7 @@ The folders come from tools/prepare_hearer.py. Everything adjustable is in heare
 
 Two HumTrans singers are never trained on. After each round the model is tried
 on them, the best version is kept, and at the end the cut-off points for
-"a note starts here" are chosen on them too. Vocadito is not touched here, so
-it stays a fair final test.
+"a note starts here" can be chosen on them too. Vocadito is not touched here.
 """
 
 import argparse
@@ -46,6 +45,51 @@ class Clips:
         self.seen, self.notes, self.rng, self.v = seen, notes, rng, variety
         self.length = int(practice["clip_seconds"] * 100)
 
+    def bend(self, fine, notes):
+        """Slides parts of the picture up or down, to teach the difference between two things.
+
+        Slurs: a held note becomes two or more joined ones, with no new syllable. These count as notes.
+        Wobbles: a scoop into a note, a tiny flick away and back, or vibrato. These do not.
+        People singing "da da da" rarely do either, but real songs are full of both.
+        """
+        rng, out, slide = self.rng, [], np.zeros(len(fine))
+        for s, e, p in notes:
+            if p <= 0 or s < 0 or e > len(fine) or e - s < 14:
+                out.append((s, e, p))
+                continue
+            t = np.arange(int(s), int(e))
+            edges, moves = [s, e], [0]
+            if e - s >= 24 and rng.random() < self.v["slurs"]:
+                parts = min(int(rng.integers(2, 5)), int((e - s) // 11))
+                room = (e - s) - 10 * parts
+                cuts = s + 10 * np.arange(1, parts) + np.sort(rng.uniform(0, room, parts - 1))
+                was = 0
+                for c in cuts:
+                    step = rng.choice([1, 1, 2, 2, 2, 3, 4, 5]) * rng.choice([-1, 1])
+                    if abs(was + step) > 7:
+                        step = -step
+                    slide[t] += step / (1 + np.exp(-(t - c) / rng.uniform(0.4, 2.0)))
+                    was += step
+                    moves.append(was)
+                edges = [s, *cuts, e]
+            out += [(i, j, p + m) for i, j, m in zip(edges, edges[1:], moves)]
+            if rng.random() < self.v["wobbles"]:
+                i = int(rng.integers(len(moves)))
+                a, b = edges[i], edges[i + 1]
+                size = rng.choice([-1, 1])
+                kind = rng.integers(3)
+                if kind == 0:
+                    slide[t] += np.where((t >= a) & (t < b), size * rng.uniform(0.7, 2.5) * np.exp(-(t - a) / rng.uniform(1, 3)), 0)
+                elif kind == 1:
+                    # Small and brief: anything longer or wider can be a real, quick note.
+                    width = rng.uniform(0.8, 1.5)
+                    slide[t] += size * rng.uniform(0.4, 1.0) * np.exp(-0.5 * ((t - rng.uniform(a + 5, max(b - 5, a + 6))) / width) ** 2)
+                else:
+                    slide[t] += rng.uniform(0.3, 0.9) * np.sin(2 * np.pi * rng.uniform(4.5, 7) / 100 * (t - a)) * np.clip((t - a) / 15, 0, 1) * (t < b)
+        rows = np.arange(ROWS) - np.round(slide * STEPS).astype(int)[:, None]
+        bent = np.where((rows >= 0) & (rows < ROWS), np.take_along_axis(fine, rows.clip(0, ROWS - 1), 1), 0)
+        return bent, np.array(out, np.float32).reshape(-1, 3)
+
     def one(self):
         rng, v, n = self.rng, self.v, self.length
         speed = np.exp(rng.uniform(-1, 1) * np.log1p(v["speed"]))
@@ -57,6 +101,7 @@ class Clips:
         notes[:, :2] = (notes[:, :2] - a) / speed
 
         move = int(rng.integers(-v["pitch"] * STEPS, v["pitch"] * STEPS + 1))
+        x[:, :ROWS], notes = self.bend(x[:, :ROWS], notes)
         fine = np.zeros((n, ROWS), np.float32)
         fine[:, max(move, 0) : ROWS + min(move, 0)] = x[:, max(-move, 0) : ROWS - max(move, 0)]
         fast = x[:, ROWS:]
@@ -156,6 +201,11 @@ def main():
         d = np.load(f)
         if (d["notes"][:, 2] > 0).all():
             takes.append((d["seen"], d["notes"]))
+    # The same takes again with slurs and wobbles, so those count when choosing the best version and its cut-off points.
+    bender = Clips(None, None, np.random.default_rng(0), practice, dict(slurs=0.5, wobbles=0.5))
+    for seen, notes in takes[::2]:
+        fine, bent = bender.bend(seen[:, :ROWS], np.column_stack([notes[:, :2] * 100, notes[:, 2]]))
+        takes.append((np.concatenate([fine.astype(np.uint8), seen[:, ROWS:]], 1), np.column_stack([bent[:, :2] / 100, bent[:, 2]])))
     share = practice["children_songs"]
     sources = [load(train), load(sorted(a.children.glob("*.npz")))]
     print(f"{len(sources[0][0]) / 360000:.1f} h of da-da-da, {len(sources[1][0]) / 360000:.1f} h of songs, trying it on {len(takes)} takes by unheard singers", flush=True)
@@ -166,7 +216,14 @@ def main():
     torch.manual_seed(0)
     model = Hearer(**s["size"])
     if a.start_from:
-        model.load_state_dict(torch.load(a.start_from, weights_only=True)["weights"])
+        old, new = torch.load(a.start_from, weights_only=True)["weights"], model.state_dict()
+        for k, v in old.items():  # an older, narrower version still fits: what it lacks starts at zero
+            if v.shape != new[k].shape:
+                wide = torch.zeros_like(new[k])
+                wide[tuple(slice(n) for n in v.shape)] = v.float()
+                v = wide
+            new[k] = v.to(new[k].dtype)
+        model.load_state_dict(new)
     print(f"{sum(q.numel() for q in model.parameters()):,} numbers to learn", flush=True)
     steady = torch.optim.swa_utils.AveragedModel(model, avg_fn=blend, use_buffers=True)
     opt = torch.optim.AdamW(model.parameters(), practice["learning_rate"], weight_decay=0.01)
@@ -192,7 +249,7 @@ def main():
             due += 5
             got = marks(hear_all(steady.module, takes), takes, DECODE)
             print(f"{spent:5.0f} min, step {step}: " + ", ".join(f"{k} {v / max(step - tally.get('_', 0), 1):.3f}" for k, v in tally.items() if k != "_")
-                  + f" | right {got[0]:.3f}, starts {got[2]:.3f}, pitch {got[3]:.3f}, count {got[5]:.2f}", flush=True)
+                  + f" | right {got[0]:.3f}, starts {got[2]:.3f}, pitch {got[3]:.3f}, missed {got[5]:.3f}, extra {got[6]:.3f}", flush=True)
             tally = {"_": step}
             if got[0] > best:
                 best = got[0]
@@ -201,7 +258,8 @@ def main():
     saved = torch.load(a.out, weights_only=True)
     model.load_state_dict(saved["weights"])
     heard = hear_all(model, takes)
-    options = [dict(DECODE, start=x, sung=y) for x, y in product((0.2, 0.3, 0.4, 0.5, 0.6, 0.7), (0.3, 0.4, 0.5, 0.6))]
+    fixed = s["cutoffs"]
+    options = [dict(DECODE, start=fixed["start"], sung=fixed["sung"])] if not fixed["automatic"] else [dict(DECODE, start=x, sung=y) for x, y in product((0.2, 0.3, 0.4, 0.5, 0.6, 0.7), (0.3, 0.4, 0.5, 0.6))]
     results = [(marks(heard, takes, o)[0], o) for o in options]
     top, saved["decode"] = max(results, key=lambda r: r[0])
     saved["weights"] = {k: v.half() if v.is_floating_point() else v for k, v in saved["weights"].items()}

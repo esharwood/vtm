@@ -154,6 +154,8 @@ def cmd_convert(args):
         from .hear import Listener
 
         engine.listener = Listener(ears)
+        if args.sure is not None:
+            engine.listener.settings["start"] = args.sure
     y, events = engine.run(ft.load_audio(src))
     base = Path(args.out) if args.out else src.with_name(f"{src.stem}-{args.instrument if audio else 'notes'}")
     if audio:
@@ -229,6 +231,7 @@ def main(argv=None):
     p.add_argument("file")
     p.add_argument("--out", help="output path without extension")
     p.add_argument("--notes-by", choices=["model", "rules"], default="model", help="find the notes with the trained model or the older hand-written rules")
+    p.add_argument("--sure", type=float, help="how sure to be, 0 to 1, that a new note starts: higher for fewer extra notes, lower to catch more (default 0.5)")
     p.add_argument("--notes-model", help="your own trained note-finding model (.pt)")
     shared(p)
     p = add("live", cmd_live, "Play live into Ableton")

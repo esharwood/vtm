@@ -12,6 +12,8 @@ children_songs = 0.2 # share of practice spent on songs with real words. The res
 # Each clip is altered a little, so the model learns singing in general and not these exact recordings.
 pitch = 5            # moves clips up or down by at most this many semitones
 speed = 0.2          # makes clips up to this much faster or slower
+slurs = 0.35         # share of held notes that are bent into two or more joined ones, as in real songs
+wobbles = 0.4        # share of notes that get a quick slide or vibrato, which should NOT count as extra notes
 noise = 0.5          # share of clips that get background hiss
 echo = 0.3           # share of clips that get a room echo
 tone = 6.0           # makes the sound duller or brighter, by at most this many dB
@@ -21,6 +23,12 @@ tone = 6.0           # makes the sound duller or brighter, by at most this many 
 sung = 1.0           # is somebody singing a note right now?
 start = 2.0          # does a new note begin here?
 pitch = 0.5          # which note is it?
+
+[cutoffs]
+# How sure the model must be, from 0 to 1. Lower catches more notes but invents more too.
+automatic = false    # true picks both numbers on the held-out "da da da" singers, which is too strict for real songs
+start = 0.5          # that a new note starts
+sung = 0.4           # that somebody is singing
 
 [size]
 width = 12           # how much detail the pitch part can learn

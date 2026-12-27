@@ -32,8 +32,9 @@ BANDS = 48  # rows in the sharp-in-time picture
 PITCHES = 52 * STEPS  # rows that can be a sung note: A1 to C#6
 RANGE_DB = 80.0
 HARMONICS = [round(12 * STEPS * np.log2(h)) for h in (0.5, 1, 2, 3, 4, 5, 6)]
+LOOKS = (3, 6, 12)  # how far each way (frames) to look for a change of pitch
 # Cut-off points used when a model file has none of its own, chosen on singers the model never trained on.
-DECODE = dict(start=0.4, sung=0.5, shortest=6)
+DECODE = dict(start=0.5, sung=0.4, shortest=6, faint=0.2)
 
 
 def _rows(centres, size):
@@ -86,7 +87,7 @@ class Hearer(nn.Module):
         self.tone = nn.Sequential(layer(len(HARMONICS), width, (3, 5)), layer(width, width, (3, 5)), layer(width, width, (7, 3)))
         self.pitch = nn.Conv2d(width, 1, (5, 3), padding=(2, 1))
         # Rhythm: what changed, and what came before and after.
-        self.squeeze = nn.Sequential(nn.Conv1d(BANDS * 2 + PITCHES // 2, memory, 3, padding=1), nn.BatchNorm1d(memory), nn.ReLU(), nn.Dropout(0.2))
+        self.squeeze = nn.Sequential(nn.Conv1d(BANDS * 2 + PITCHES // 2 + len(LOOKS), memory, 3, padding=1), nn.BatchNorm1d(memory), nn.ReLU(), nn.Dropout(0.2))
         self.time = nn.GRU(memory, memory, 2, batch_first=True, bidirectional=True, dropout=0.2)
         self.rhythm = nn.Linear(memory * 2, 2)
 
@@ -101,9 +102,21 @@ class Hearer(nn.Module):
         pitch = self.pitch(tone)[:, 0]
         change = F.pad(fast[:, 2:] - fast[:, :-2], (0, 0, 1, 1)) * 4
         seen = F.avg_pool1d(torch.log_softmax(pitch, -1).clamp(min=-10) / 10 + 1, 2)
-        h = self.squeeze(torch.cat([fast, change, seen], -1).transpose(1, 2)).transpose(1, 2)
+        # How different the pitch is just after each moment from just before, so
+        # a note slurred into the next is noticed even with no new syllable.
+        root = F.max_pool1d(torch.softmax(pitch.detach(), -1), 3, 1, 1).sqrt()
+        moved = [F.pad((root[:, 2 * k :] - root[:, : -2 * k]).abs().mean(-1) * 10, (k, k)) for k in LOOKS]
+        h = self.squeeze(torch.cat([fast, change, seen, torch.stack(moved, -1)], -1).transpose(1, 2)).transpose(1, 2)
         sung, start = self.rhythm(self.time(h)[0]).unbind(-1)
         return sung, start, pitch
+
+
+def _tone(pitch):
+    """The pitch these frames agree on, as a midi pitch."""
+    vote = pitch.mean(0)
+    k = int(vote.argmax())
+    near = np.arange(max(k - 2, 0), min(k + 3, len(vote)))
+    return LOW + float((vote[near] * near).sum() / vote[near].sum()) / STEPS
 
 
 def to_notes(sung, start, pitch, settings=DECODE):
@@ -113,7 +126,16 @@ def to_notes(sung, start, pitch, settings=DECODE):
     # A start is the highest point of a bump that is tall enough.
     padded = np.pad(start, 3)
     peak = start == np.lib.stride_tricks.sliding_window_view(padded, 7).max(1)
-    starts = set(np.flatnonzero(peak & (start > settings["start"])).tolist())
+    clear = start > settings["start"]
+    starts = set(np.flatnonzero(peak & clear).tolist())
+    # A fainter start counts too, but only where the pitch holds
+    # steady for a fifth of a second on both sides, on two different notes.
+    maybe = np.flatnonzero(peak & (start > min(settings["faint"], settings["start"])))
+    for before, t, after in zip(np.r_[0, maybe], maybe, np.r_[maybe[1:], n]):
+        a, b = max(before, t - 30), min(after, t + 30)
+        if not clear[t] and min(t - before, after - t) >= 20 and on[a:b].mean() > 0.9:
+            if abs(_tone(pitch[t + 3 : b]) - _tone(pitch[a : t - 2])) > 0.7:
+                starts.add(int(t))
     begins = set((np.flatnonzero(on & ~np.r_[False, on[:-1]])).tolist())
     # Where singing begins with a start close by, trust the start.
     begins = {b for b in begins if not any(b + d in starts for d in range(-6, 7))}
@@ -128,11 +150,7 @@ def to_notes(sung, start, pitch, settings=DECODE):
         end = a + held[gaps[0] if len(gaps) else -1] + 1
         if end - a < settings["shortest"]:
             continue
-        body = pitch[a:end]
-        vote = body.mean(0)
-        k = int(vote.argmax())
-        near = np.arange(max(k - 2, 0), min(k + 3, len(vote)))
-        notes.append((a / 100, end / 100, LOW + float((vote[near] * near).sum() / vote[near].sum()) / STEPS))
+        notes.append((a / 100, end / 100, _tone(pitch[a:end])))
     return np.array(notes).reshape(-1, 3)
 
 

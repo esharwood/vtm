@@ -10,7 +10,8 @@ within 50 ms and is within half a semitone of a hand-marked one. The scores:
   start      note starts only, ignoring pitch
   pitch      of the notes that start in the right place, how many have the right pitch
   octave     the same, how many are exactly an octave (or two) out
-  count      notes found for every note marked (above 1 is too many)
+  missed     marked notes that nothing was found for, as a share of the marked notes
+  extra      found notes that nobody marked, as a share of the marked notes
 
 A second test, --humming, uses the two HumTrans singers the model never heard.
 There we know the tune they were asked to sing, so it checks the finished MIDI
@@ -38,13 +39,13 @@ from voice2inst import voice
 from voice2inst.hear import Listener
 from voice2inst.transcribe import transcribe
 
-NAMES = ("right", "+length", "start", "pitch", "octave", "count")
+NAMES = ("right", "+length", "start", "pitch", "octave", "missed", "extra")
 
 
 def score(ref, est):
     """Both are arrays of (start s, end s, midi pitch). Returns one value per NAMES."""
     if not len(est):
-        return np.array([0, 0, 0, np.nan, np.nan, 0.0])
+        return np.array([0, 0, 0, np.nan, np.nan, 1, 0.0])
     a, b = ref[:, :2], est[:, :2]
     fa, fb = ft.midi_to_hz(ref[:, 2]), ft.midi_to_hz(est[:, 2])
     right = mt.precision_recall_f1_overlap(a, fa, b, fb, offset_ratio=None)[2]
@@ -54,7 +55,7 @@ def score(ref, est):
     gap = np.array([est[j, 2] - ref[i, 2] for i, j in pairs])
     near = float((np.abs(gap) <= 0.5).mean()) if len(gap) else np.nan
     octave = float(((np.abs(gap) > 6) & (np.abs(gap - 12 * np.round(gap / 12)) <= 0.5)).mean()) if len(gap) else np.nan
-    return np.array([right, full, start, near, octave, len(est) / len(ref)])
+    return np.array([right, full, start, near, octave, 1 - len(pairs) / len(ref), (len(est) - len(pairs)) / len(ref)])
 
 
 def marked(folder, clip, who):
@@ -109,9 +110,12 @@ def main():
     p.add_argument("folder", type=Path)
     p.add_argument("--model", type=Path, nargs="*", default=[])
     p.add_argument("--show", action="store_true", help="also print every song")
+    p.add_argument("--half", choices=["odd", "even"], help="only these songs: odd to look for problems, even to check a fix fairly")
     p.add_argument("--humming", type=Path, nargs=3, metavar=("PREPARED", "WAV_ZIP", "MIDI_FOLDER"))
     a = p.parse_args()
     files = sorted((f for f in a.folder.rglob("vocadito_*.wav") if f.name[0] != "."), key=lambda f: int(f.stem.split("_")[1]))
+    if a.half:
+        files = [f for f in files if int(f.stem.split("_")[1]) % 2 == (a.half == "odd")]
     refs = [[marked(a.folder, f.stem, who) for who in ("A1", "A2")] for f in files]
     found = {}
     with Pool(4) as pool:
