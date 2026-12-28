@@ -1,5 +1,6 @@
 """A page on this computer for recording or opening a take and adjusting its notes by ear."""
 
+import functools
 import io
 import json
 import secrets
@@ -14,7 +15,10 @@ import soundfile as sf
 
 from . import ableton, voice
 from . import features as ft
+from .engine import Engine
 from .notes import write_midi
+from .player import NotePlayer
+from .synth import PRESETS, Synth
 from .transcribe import Take
 
 SAVED = Path.home() / ".voice2inst" / "sliders.json"
@@ -23,6 +27,15 @@ PAGE = Path(__file__).with_name("sliders.html")
 PORT = 47811
 LARGEST = 200 * 1024 * 1024  # bytes of audio
 LONGEST = 600  # seconds
+SOUNDS = {
+    "piano": "Piano",
+    "acoustic-guitar": "Acoustic guitar",
+    "electric-guitar": "Electric guitar",
+    "synth-lead": "Synth lead",
+    "synth-pad": "Synth pad",
+    "synth-pluck": "Synth pluck",
+    "synth-bass": "Synth bass",
+}
 
 
 def clean(values):
@@ -39,6 +52,34 @@ def load():
 def save(values):
     SAVED.parent.mkdir(parents=True, exist_ok=True)
     SAVED.write_text(json.dumps(values))
+
+
+@functools.lru_cache(maxsize=None)
+def recordings(name):
+    from .cli import load_instrument
+
+    return load_instrument(name)[0]
+
+
+def instrument(name):
+    """A silent, ready to play copy of one of the SOUNDS, set up for this voice."""
+    if name not in SOUNDS:
+        raise ValueError("There is no such instrument.")
+    if name in PRESETS:
+        player = Synth(name)
+    else:
+        bank = recordings(name)
+        player = NotePlayer(bank.notes, bank.meta)
+    profile = voice.load()
+    # Everything plays where it was sung, to match the MIDI. Only the bass is no bass up there.
+    shift = min(voice.octave_shift(profile, player.meta), 0) if name == "synth-bass" else 0
+    return Engine(profile, (player, player.meta), transpose=shift)
+
+
+def as_wav(audio):
+    out = io.BytesIO()
+    sf.write(out, audio, ft.SR, format="WAV", subtype="PCM_16")
+    return out.getvalue()
 
 
 class Desk:
@@ -128,9 +169,28 @@ class Desk:
     def wav(self):
         if self.audio is None:
             raise ValueError("Record or open something first.")
-        out = io.BytesIO()
-        sf.write(out, self.audio, ft.SR, format="WAV", subtype="PCM_16")
-        return out.getvalue()
+        return as_wav(self.audio)
+
+    def sound(self, name):
+        """The whole take played by an instrument. Slow for long takes, so only finding the notes holds the lock."""
+        engine = instrument(name)
+        with self.lock:
+            (notes, info), take = self._found(), self.take
+        engine.profile = take.profile
+        return as_wav(engine.perform(notes, take, info["tuning"], tail=1.5)[0])
+
+    def note(self, name, pitch):
+        """One short note, for pressing notes and trying instruments."""
+        engine = instrument(name)
+        if not 0 <= pitch <= 127:
+            raise ValueError("There is no such note.")
+        out = []
+        engine.model.on(pitch + engine.transpose, 0.75)
+        for i in range(150):
+            if i == 40:
+                engine.model.off(pitch + engine.transpose)
+            out.append(engine._limit(engine.model.render()))
+        return as_wav(np.concatenate(out))
 
 
 def handler(desk, token, port):
@@ -172,6 +232,10 @@ def handler(desk, token, port):
                 return self.reply({"error": "That file is too big."}, status=413)
             body = self.rfile.read(size)
             try:
+                if self.path in ("/sound", "/note"):
+                    values = json.loads(body)
+                    name = str(values.get("instrument"))
+                    return self.reply(desk.sound(name) if self.path == "/sound" else desk.note(name, int(values.get("pitch", -1))), "audio/wav")
                 with desk.lock:
                     self.act(body)
             except SystemExit as e:  # the messages the command line would show
@@ -196,7 +260,7 @@ def handler(desk, token, port):
             if self.path == "/midi":
                 return self.reply(desk.midi(min(max(float(values.get("bpm") or 120), 20), 999)), "audio/midi")
             actions = {
-                "/start": lambda: {"sliders": load(), "recording": bool(desk.recorder), "take": desk.describe() if desk.take else None},
+                "/start": lambda: {"sliders": load(), "sounds": SOUNDS, "recording": bool(desk.recorder), "take": desk.describe() if desk.take else None},
                 "/notes": lambda: desk.notes(values),
                 "/record": desk.record,
                 "/stop": desk.stop,
