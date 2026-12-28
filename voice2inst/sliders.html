@@ -68,6 +68,13 @@
     <button id="record">Record</button>
   </header>
 
+  <section class="roll" aria-label="Notes">
+    <div class="scroll" id="scroll" hidden tabindex="0" aria-label="Notes over time. Press a note to hear it."><canvas id="roll"></canvas></div>
+    <div class="empty" id="empty">Record yourself singing, or open a recording. Your notes will show up here.</div>
+    <div class="bar"><span id="count"><strong>No take yet</strong></span><span id="key"></span>
+      <span class="legend"><span><i></i>Notes</span><span><i class="sung"></i>Your voice</span></span></div>
+  </section>
+
   <section class="sliders" aria-label="Sliders">
     <div>
       <div class="top"><label for="sensitivity">Sensitivity</label><output id="sensitivity-value" for="sensitivity"></output></div>
@@ -81,13 +88,6 @@
       <div class="marks" aria-hidden="true"></div>
       <div class="ends"><span>Nearest note to what you sang</span><span>Always in key</span></div>
     </div>
-  </section>
-
-  <section class="roll" aria-label="Notes">
-    <div class="scroll" id="scroll" hidden tabindex="0" aria-label="Notes over time. Press a note to hear it."><canvas id="roll"></canvas></div>
-    <div class="empty" id="empty">Record yourself singing, or open a recording. Your notes will show up here.</div>
-    <div class="bar"><span id="count"><strong>No take yet</strong></span><span id="key"></span>
-      <span class="legend"><span><i></i>Notes</span><span><i class="sung"></i>Your voice</span></span></div>
   </section>
 
   <footer>
