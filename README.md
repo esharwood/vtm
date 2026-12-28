@@ -76,6 +76,9 @@ This opens a page on your own computer. Record a take or open one, then move the
 - **Pitch correction**: how strongly each note is pulled into the key. At 0 it goes to the nearest note to what you
   sang, at 100 it is always in the key.
 
+Press a note to hear it, and double-click a slider to put it back to its normal setting. **Slider clicks** turns the
+clicking sound on or off.
+
 From there you can save a MIDI file or send the clip to Ableton. Your slider positions are remembered, and `sing`
 and `convert` use them too.
 
