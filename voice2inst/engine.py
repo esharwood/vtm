@@ -6,7 +6,7 @@ from . import features as ft
 from .drums import HITS, DrumTracker
 from .notes import NoteTracker
 from .sampled import Sampled
-from .transcribe import transcribe
+from .transcribe import Take
 from .voice import octave_shift
 
 
@@ -166,7 +166,7 @@ class Engine:
         n = -(-len(x) // ft.HOP)
         x = np.pad(x, (0, n * ft.HOP - len(x))).astype(np.float32)
         if not self.is_drums and (self.plays_notes or self.model is None):
-            return self._run_notes(x, n, tail)
+            return self._run_notes(x, tail)
         extra = int(tail * 100) if self.is_drums else 0
         silence, out, events = np.zeros(ft.HOP, np.float32), [], []
         for i in range(n + extra):
@@ -177,9 +177,15 @@ class Engine:
             events += [(n, e) for e in self.tracker.finish()]
         return (np.concatenate(out) if self.model is not None and out else None), events
 
-    def _run_notes(self, x, n, tail):
+    def _run_notes(self, x, tail):
         """With the whole take at hand, find the notes first, then play them."""
-        notes, self.info = transcribe(x, self.profile, self._untransposed_scale(), listener=self.listener, pull=self.pull, sensitivity=self.sensitivity)
+        take = Take(x, self.profile, self.listener)
+        notes, self.info = take.notes(self._untransposed_scale(), self.pull, self.sensitivity)
+        return self.perform(notes, take, self.info["tuning"], tail)
+
+    def perform(self, notes, take, tuning=0.0, tail=2.0):
+        """Play notes already found in a take, shaped by how they were sung."""
+        n = len(take.f0)
         events = []
         for start, end, note, level in notes:
             note += self.transpose
@@ -188,9 +194,8 @@ class Engine:
         bends = self.tracker.bend_range
         out = []
         if self.model is not None or bends:
-            f0, conf, loud = ft.analyze(x)
-            voiced = (conf > 0.8) & (loud > self.profile["gate"])
-            midi = ft.hz_to_midi(np.maximum(f0, 1)) - self.info["tuning"]
+            loud, voiced = take.loud, take.active
+            midi = ft.hz_to_midi(np.maximum(take.f0, 1)) - tuning
             queue, now, curve = list(events), None, []
             for i in range(n + int(tail * 100)):
                 while queue and queue[0][0] <= i:

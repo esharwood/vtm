@@ -1,3 +1,4 @@
+import io
 import json
 import sys
 import threading
@@ -112,3 +113,29 @@ def test_sensitivity_lets_in_fainter_notes():
     count = lambda s: len(listener.decide((sung, start, pitch), np.full(200, 0.95), np.full(200, -20.0), s))
     assert [count(0.0), count(0.5), count(0.8)] == [2, 2, 3]
     assert count(None) == count(0.5)
+
+
+def test_every_instrument_plays_the_take_and_single_notes(page, tmp_path):
+    assert "Record or open" in page("/sound", {"instrument": "piano"})["error"]
+    seconds = page("/open", as_wav(sing(MELODY), tmp_path))["seconds"]
+    heard = {}
+    for name in page("/start")["sounds"]:
+        y, sr = sf.read(io.BytesIO(page("/sound", {"instrument": name}, raw=True)))
+        assert sr == ft.SR and seconds < len(y) / sr < seconds + 2
+        assert 0.05 < np.abs(y).max() < 1
+        heard[name] = y
+        one, _ = sf.read(io.BytesIO(page("/note", {"instrument": name, "pitch": 60}, raw=True)))
+        assert np.abs(one).max() > 0.02
+    assert not any(np.allclose(heard["piano"], y) for name, y in heard.items() if name != "piano")
+    assert "no such instrument" in page("/sound", {"instrument": "../secret"})["error"]
+    assert "no such note" in page("/note", {"instrument": "piano", "pitch": 400})["error"]
+
+
+@pytest.mark.parametrize("name", ["piano", "acoustic-guitar"])  # the synths add a tone an octave below
+def test_instruments_play_the_pitches_that_were_sung(page, tmp_path, name):
+    take = page("/open", as_wav(sing(MELODY), tmp_path))
+    y, _ = sf.read(io.BytesIO(page("/sound", {"instrument": name}, raw=True)))
+    f0, conf, _ = ft.analyze(y.mean(1).astype(np.float32))
+    for start, end, pitch, _ in take["notes"]:
+        middle = slice(int(start * 100) + 15, int(end * 100) - 5)
+        assert abs(np.median(ft.hz_to_midi(f0[middle])) - pitch) < 0.6

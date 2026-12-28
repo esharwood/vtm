@@ -76,10 +76,14 @@ This opens a page on your own computer. Record a take or open one, then move the
 - **Pitch correction**: how strongly each note is pulled into the key. At 0 it goes to the nearest note to what you
   sang, at 100 it is always in the key.
 
+Pick an **instrument** (piano, acoustic or electric guitar, or a synth) to hear the notes played with it, and use
+**Save audio** to keep that as a WAV file you can drag into Ableton. A clip sent to Ableton has only the notes, so it
+plays with whatever instrument is on its track.
+
 Press a note to hear it, and double-click a slider to put it back to its normal setting. **Slider clicks** turns the
 clicking sound on or off.
 
-From there you can save a MIDI file or send the clip to Ableton. Your slider positions are remembered, and `sing`
+You can also save a MIDI file or send the clip to Ableton. Your slider positions are remembered, and `sing`
 and `convert` use them too.
 
 ## Play into Ableton live

@@ -40,6 +40,15 @@
   .marks i { width:2px; height:6px; background:var(--line); }
   .marks i.home { height:11px; background:var(--soft); }
   .ends { display:flex; justify-content:space-between; color:var(--soft); font-size:14px; }
+  .sound { padding:16px 22px; }
+  .sound p { margin:14px 0 0; color:var(--soft); font-size:14px; }
+  #sounds { display:grid; grid-template-columns:repeat(auto-fit, minmax(136px, 1fr)); gap:12px 10px; }
+  #sounds label { position:relative; text-align:center; font-weight:550; padding:10px 8px; border-radius:7px; border:1px solid var(--line); background:var(--knob); box-shadow:0 4px 0 var(--edge); cursor:pointer; user-select:none; touch-action:manipulation; transition:transform .07s, box-shadow .07s; }
+  #sounds label:hover { border-color:var(--soft); }
+  #sounds label:active, #sounds label:has(:checked) { transform:translateY(3px); box-shadow:0 1px 0 var(--edge); }
+  #sounds label:has(:checked) { background:var(--note); border-color:var(--under); color:var(--panel); --edge:var(--under); }
+  #sounds label:has(:focus-visible) { outline:3px solid color-mix(in srgb, var(--note) 55%, transparent); outline-offset:3px; }
+  #sounds input { position:absolute; opacity:0; inset:0; margin:0; cursor:pointer; }
   .roll { overflow:hidden; }
   .bar { display:flex; flex-wrap:wrap; gap:6px 18px; padding:12px 18px; border-top:1px solid var(--line); font-size:14px; color:var(--soft); }
   .bar strong { color:var(--ink); font-weight:600; }
@@ -90,12 +99,18 @@
     </div>
   </section>
 
+  <section class="sound">
+    <div id="sounds" role="radiogroup" aria-label="Instrument"></div>
+    <p>You hear this here and in Save audio. A clip sent to Ableton plays with the instrument on its track.<span id="lower" hidden> The bass plays lower than you sang.</span></p>
+  </section>
+
   <footer>
     <button id="play" disabled>Play notes</button>
     <button id="voice" disabled>Play voice</button>
     <label class="ticks"><input id="ticks" type="checkbox" checked>Slider clicks</label>
     <label class="bpm gap">MIDI file tempo<input id="bpm" type="number" min="20" max="999" value="120"></label>
     <button id="midi" disabled>Save MIDI</button>
+    <button id="save" disabled>Save audio</button>
     <button id="send" disabled>Send to Ableton</button>
   </footer>
   <p id="say" role="status"></p>
@@ -120,13 +135,13 @@ function labels() { for (const k of ["sensitivity", "correction"]) { $(k + "-val
 function sliders() { return { sensitivity:+$("sensitivity").value, correction:+$("correction").value }; }
 
 function show(t) {
-  take = t; voice = null; shown = []; view = null; held = null; stop();
+  take = t; voice = null; shown = []; view = null; held = null; ready = null; asked++; stop();
   $("scroll").hidden = !t; $("empty").hidden = !!t;
-  refresh();
+  refresh(); if (t) prepare();
 }
 function refresh() {
   const n = take ? take.notes.length : 0;
-  for (const id of ["play", "midi", "send"]) $(id).disabled = !n || recording;
+  for (const id of ["play", "midi", "save", "send"]) $(id).disabled = !n || recording;
   $("voice").disabled = !take || recording;
   if (!take) return;
   $("count").innerHTML = "<strong></strong>"; $("count").firstChild.textContent = n + (n === 1 ? " note" : " notes");
@@ -206,7 +221,7 @@ function stop() {
   setTimeout(() => p.out.disconnect(), 200);
   p.button.textContent = p.label; if (take) draw();
 }
-async function play(button, fill) {
+async function play(button, fill, ring = .3) {
   const again = playing && playing.button === button;
   stop(); if (again) return;
   audio = audio || new AudioContext(); await audio.resume();
@@ -216,24 +231,73 @@ async function play(button, fill) {
   const frame = () => {
     if (playing !== current) return;
     const t = audio.currentTime - begin;
-    if (t > take.seconds + .3) return stop();
-    draw(Math.max(t, 0)); current.frame = requestAnimationFrame(frame);
+    if (t > take.seconds + ring) return stop();
+    draw(Math.min(Math.max(t, 0), take.seconds)); current.frame = requestAnimationFrame(frame);
   };
   frame();
 }
-function pluck(out, begin, notes) {
-  for (const [s, e, p, v] of notes || take.notes) for (const [times, size] of [[1, .22], [2, .07], [3, .03]]) {
-    const o = audio.createOscillator(), g = audio.createGain(), a = begin + s, b = begin + e;
-    o.type = "triangle"; o.frequency.value = 440 * 2 ** ((p - 69) / 12) * times;
-    g.gain.setValueAtTime(0, a); g.gain.linearRampToValueAtTime(size * (.4 + .6 * v), a + .006);
-    g.gain.setTargetAtTime(size * .3, a + .01, .35 / times); g.gain.setTargetAtTime(0, b, .05);
-    o.connect(g).connect(out); o.start(a); o.stop(b + .4);
+
+// ---- the instrument: the program plays the notes, this page fetches the sound
+
+const instrument = () => document.querySelector("#sounds input:checked").value;
+const sounds = new Map();  // short single notes, kept so a press answers at once
+let ready = null, asked = 0, later = 0;
+
+function one(pitch) {
+  const id = instrument() + " " + pitch;
+  if (!sounds.has(id)) {
+    const work = call("/note", { instrument:instrument(), pitch }, true).then(b => b.arrayBuffer()).then(b => sound(false).decodeAudioData(b));
+    work.catch(() => sounds.delete(id)); sounds.set(id, work);
   }
+  return sounds.get(id);
 }
+async function prepare() {  // so the first press on any note is quick
+  const pitches = take ? new Set(take.notes.map(n => n[2])) : [], mine = instrument();
+  for (const p of pitches) { if (mine !== instrument()) return; try { await one(p); } catch { return; } }
+}
+async function strike(pitch, level) {
+  const a = sound(), buffer = await one(pitch), s = a.createBufferSource(), g = a.createGain();
+  g.gain.value = .5 + .5 * level; s.buffer = buffer; s.connect(g).connect(a.destination); s.start();
+}
+async function rendered() {
+  const id = instrument() + JSON.stringify(take.notes);
+  if (!ready || ready.id !== id) {
+    const slow = setTimeout(() => say("Playing it on the " + document.querySelector("#sounds input:checked").dataset.name.toLowerCase() + "…"), 400);
+    try { const blob = await call("/sound", { instrument:instrument() }, true); ready = { id, blob, buffer:await sound().decodeAudioData(await blob.arrayBuffer()) }; say(""); }
+    finally { clearTimeout(slow); }
+  }
+  return ready;
+}
+async function playNotes(again) {
+  const mine = ++asked;
+  if (!again && playing && playing.button === $("play")) return stop();
+  if (!again) stop();
+  const got = await rendered();
+  if (mine !== asked || recording || !take || (again && !playing)) return;
+  stop();
+  await play($("play"), (out, begin) => { const s = audio.createBufferSource(); s.buffer = got.buffer; s.connect(out); s.start(begin); }, 1.5);
+}
+function replay() { clearTimeout(later); later = setTimeout(() => { if (playing && playing.button === $("play") && take && take.notes.length) trying(() => playNotes(true)); }, 200); }
+
+function choices(list) {
+  const last = localStorage.getItem("instrument"), chosen = last in list ? last : Object.keys(list)[0];
+  for (const [id, name] of Object.entries(list)) {
+    const label = document.createElement("label"), input = document.createElement("input");
+    Object.assign(input, { type:"radio", name:"sound", value:id, checked:id === chosen }); input.dataset.name = name;
+    input.onchange = () => {
+      localStorage.setItem("instrument", id); if (navigator.vibrate) navigator.vibrate(8); pickedNote();
+      if (playing && playing.button === $("play")) replay();
+      else trying(async () => { if (!recording) await strike(take && take.notes.length ? take.notes[0][2] : 60, .8); prepare(); });
+    };
+    label.append(input, name); $("sounds").append(label);
+  }
+  pickedNote();
+}
+function pickedNote() { $("lower").hidden = instrument() !== "synth-bass"; }
 
 // ---- touch: clicks under the sliders, and notes you can press
 
-function sound() { audio = audio || new AudioContext(); if (audio.state === "suspended") audio.resume(); return audio; }
+function sound(wake = true) { audio = audio || new AudioContext(); if (wake && audio.state === "suspended") audio.resume(); return audio; }
 function tick(strong) {
   if (navigator.vibrate) navigator.vibrate(strong ? 12 : 5);
   if (!$("ticks").checked) return;
@@ -248,15 +312,16 @@ function press(e) {
   const n = shown.find(n => t >= n.s - .03 && t <= n.e + .03 && Math.abs(p - n.p) < .6) || null;
   if (n === held || (n && held && n.s === held.s)) return;
   held = n; if (!playing) draw();
-  if (n) { const a = sound(), out = a.createGain(); out.connect(a.destination); pluck(out, a.currentTime + .005, [[0, .3, n.p, n.v]]); setTimeout(() => out.disconnect(), 1500); if (navigator.vibrate) navigator.vibrate(8); }
+  if (n) { trying(() => strike(Math.round(n.p), n.v)); if (navigator.vibrate) navigator.vibrate(8); }
 }
 function release() { if (held) { held = null; if (take && !playing) draw(); } }
 $("roll").onpointerdown = press;
 $("roll").onpointermove = e => { if (e.buttons) press(e); };
 for (const k of ["pointerup", "pointercancel", "pointerleave"]) $("roll").addEventListener(k, release);
 
-$("play").onclick = () => trying(() => play($("play"), pluck));
+$("play").onclick = () => trying(() => playNotes());
 $("voice").onclick = () => trying(async () => {
+  asked++;
   audio = audio || new AudioContext();
   voice = voice || await audio.decodeAudioData(await (await call("/voice", null, true)).arrayBuffer());
   await play($("voice"), (out, begin) => { const s = audio.createBufferSource(); s.buffer = voice; s.connect(out); s.start(begin); });
@@ -266,7 +331,7 @@ async function adjust() {
   const mine = ++latest;
   await trying(async () => {
     const r = await call("/notes", sliders());
-    if (mine === latest && take && !recording) { const replay = playing && playing.button === $("play"); if (replay) stop(); Object.assign(take, r); refresh(); if (replay && r.notes.length) await play($("play"), pluck); }
+    if (mine === latest && take && !recording) { Object.assign(take, r); refresh(); if (!r.notes.length) stop(); replay(); prepare(); }
   });
 }
 for (const k of ["sensitivity", "correction"]) {
@@ -286,7 +351,7 @@ for (const k of ["sensitivity", "correction"]) {
 }
 
 $("record").onclick = () => trying(async () => {
-  $("record").disabled = true; say(""); stop();
+  $("record").disabled = true; say(""); asked++; stop();
   try {
     if (!recording) { await call("/record"); recording = true; $("record").textContent = "Stop"; say("Recording. Sing, then press Stop."); refresh(); }
     else { recording = false; $("record").textContent = "Record"; say("Listening to your take…"); show(await call("/stop")); say(take.notes.length ? "" : "No notes heard. Try raising the sensitivity.", !take.notes.length); }
@@ -296,11 +361,13 @@ $("file").onchange = () => trying(async () => {
   const f = $("file").files[0]; $("file").value = ""; if (!f) return;
   say("Listening to " + f.name + "…"); show(await call("/open", f)); say("");
 });
-$("midi").onclick = () => trying(async () => {
-  const a = document.createElement("a"); a.href = URL.createObjectURL(await call("/midi", { bpm:+$("bpm").value }, true)); a.download = "voice.mid"; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000); say("Saved voice.mid to your downloads.");
-});
-$("send").onclick = () => trying(async () => { const r = await call("/send"); say(`Added to “${r.track}”, slot ${r.slot}.`); });
+function download(blob, name) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000); say(`Saved ${name} to your downloads.`);
+}
+$("midi").onclick = () => trying(async () => download(await call("/midi", { bpm:+$("bpm").value }, true), "voice.mid"));
+$("save").onclick = () => trying(async () => { const name = `voice-${instrument()}.wav`; download((await rendered()).blob, name); });
+$("send").onclick = () => trying(async () => { const r = await call("/send"); say(`Added to “${r.track}”, slot ${r.slot}. It plays with that track’s own instrument.`); });
 $("ticks").checked = localStorage.getItem("ticks") !== "off";
 $("ticks").onchange = () => { localStorage.setItem("ticks", $("ticks").checked ? "on" : "off"); if ($("ticks").checked) tick(true); };
 addEventListener("resize", () => { if (take) { view = null; draw(); } });
@@ -308,6 +375,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => take
 trying(async () => {
   const s = await call("/start");
   $("sensitivity").value = s.sliders.sensitivity; $("correction").value = s.sliders.correction; labels();
+  choices(s.sounds);
   recording = s.recording; if (recording) { $("record").textContent = "Stop"; say("Recording. Sing, then press Stop."); }
   show(s.take);
 });
