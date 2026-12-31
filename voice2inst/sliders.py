@@ -38,6 +38,17 @@ SOUNDS = {
 }
 
 
+FIRST_CHOICE = next(iter(SOUNDS))
+
+
+def favourites():
+    """The Ableton preset last used for each instrument."""
+    try:
+        return dict(json.loads((SAVED.parent / "ableton.json").read_text()))
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
 def clean(values):
     return {k: int(min(max(float(values.get(k, v)), 0), 100)) for k, v in DEFAULT.items()}
 
@@ -90,6 +101,10 @@ class Desk:
         self.lock = threading.Lock()
         self.recorder = self.take = self.audio = None
         self.began, self.state, self.name, self.sent = 0.0, None, "", 0
+        # Following Ableton: its state, the last take seen there, and the clip the current take came from.
+        self.link, self.since, self.after = {"on": False}, None, 0
+        self.clip = self.number = self.placed = None
+        self.opened, self.news, self.chosen = 0, "", FIRST_CHOICE
 
     def open(self, x, name, began=0.0, state=None):
         if len(x) < ft.SR // 2:
@@ -106,6 +121,7 @@ class Desk:
                 pass  # too little singing to measure; the generic voice will do
         self.take, self.audio = Take(x, profile, self.listener), x
         self.name, self.began, self.state = name, began, state
+        self.clip = self.number = self.placed = None
         return self.describe()
 
     def describe(self):
@@ -150,7 +166,93 @@ class Desk:
         events = [e for s, t, n, v in found for e in ((s, 1, ("on", n, int(30 + 90 * v))), (t, 0, ("off", n)))]
         return [(t, e) for t, _, e in sorted(events, key=lambda e: e[:2])]
 
+    # ---- recordings made in Ableton itself
+
+    def follow(self):
+        """One look at Ableton. Any recording that has finished there becomes the current take, and its notes go back as a clip."""
+        try:
+            state = ableton.ask("status")
+        except SystemExit:
+            self.link = {"on": False}
+            return
+        if state.get("script", 1) < ableton.VERSION:
+            self.link = {"on": False, "old": ableton.OLD}
+            return
+        self.link = {"on": True, "ready": state["ready"]}
+        if state["since"] != self.since:  # a first meeting, or Ableton opened something else and counts from 1 again
+            self.after = state["newest"] if self.since is None else 0
+            self.since, self.clip, self.number = state["since"], None, None
+        if state["newest"] <= self.after or self.recorder:
+            return
+        with self.lock:
+            try:
+                told = ableton.ask("take", after=self.after)
+                self.after = told["take"] or told["newest"]
+                if told["take"]:
+                    self.hear(told)
+            except (ValueError, SystemExit) as e:
+                self.news = str(e)
+                self.opened += 1
+
+    def hear(self, told):
+        for wait in (0.2, 0.5, 1.0, 0):  # Ableton may still be finishing the file
+            try:
+                clip = ableton.Clip(told)
+                break
+            except ValueError:
+                if not wait:
+                    raise
+                time.sleep(wait)
+        self.open(clip.audio, told["name"])
+        self.clip, self.number = clip, told["take"]
+        self.news = self.place()
+        self.opened += 1
+
+    def place(self, again=False):
+        """Puts the current take's notes in Ableton, or updates the clip already there. Returns what happened, in words."""
+        if self.clip is None:
+            return ""
+        # Only the bass plays lower than it was sung, the same as on this page.
+        shift = instrument("synth-bass").transpose if self.chosen == "synth-bass" else 0
+        notes = self.clip.notes(self._found()[0], shift)
+        if notes == self.placed and not again:
+            return ""
+        got = ableton.ask("place", take=self.number, notes=notes, beats=self.clip.length, name=f"Voice {self.number}", again=again)
+        if got.get("kept"):
+            return {
+                "empty": "No notes heard. Try raising the sensitivity.",
+                "edited": "You changed that clip in Ableton, so the sliders left it alone. Press Send to Ableton for a new one.",
+                "gone": "The sliders can't reach that clip in Ableton any more. Press Send to Ableton for a new one.",
+            }[got["kept"]]
+        self.placed = notes
+        if got.get("updated"):
+            return "Updated the clip in Ableton."
+        spot = "in the Arrangement" if got.get("arrangement") else f"slot {got['slot']}"
+        return f"Added to “{got['track']}”, {spot}."
+
+    def choose(self, name):
+        if name not in SOUNDS:
+            raise ValueError("There is no such instrument.")
+        self.chosen = name
+        return {"say": self.place()}
+
+    def presets(self, name):
+        if name not in SOUNDS:
+            raise ValueError("There is no such instrument.")
+        names, last = ableton.presets(name), favourites().get(name)
+        return {"names": names, "chosen": last if last in names else ableton.best(name, names)}
+
+    def load(self, name, preset):
+        if name not in SOUNDS:
+            raise ValueError("There is no such instrument.")
+        got = ableton.load(name, preset)
+        SAVED.parent.mkdir(parents=True, exist_ok=True)
+        (SAVED.parent / "ableton.json").write_text(json.dumps({**favourites(), name: preset}))
+        return got
+
     def send(self):
+        if self.clip is not None:
+            return {"say": self.place(again=True)}
         events = self.events()
         if not events:
             raise ValueError("There are no notes to send.")
@@ -158,7 +260,8 @@ class Desk:
         state = self.state if self.state and self.state["playing"] else {**now, "playing": False}
         notes, beats = ableton.to_clip(events, state, self.began)
         self.sent += 1
-        return ableton.ask("clip", notes=notes, beats=beats, name=f"Voice {self.sent}")
+        got = ableton.ask("clip", notes=notes, beats=beats, name=f"Voice {self.sent}")
+        return {**got, "say": f"Added to “{got['track']}”, slot {got['slot']}. It plays with that track’s own instrument."}
 
     def midi(self, bpm):
         out = Path(SAVED.parent / "last.mid")
@@ -236,6 +339,8 @@ def handler(desk, token, port):
                     values = json.loads(body)
                     name = str(values.get("instrument"))
                     return self.reply(desk.sound(name) if self.path == "/sound" else desk.note(name, int(values.get("pitch", -1))), "audio/wav")
+                if self.path.startswith("/ableton"):  # may have to wait for Ableton, so these don't hold the lock
+                    return self.reply(self.ableton(json.loads(body or b"{}")))
                 with desk.lock:
                     self.act(body)
             except SystemExit as e:  # the messages the command line would show
@@ -246,6 +351,19 @@ def handler(desk, token, port):
                 pass
             except Exception as e:
                 self.reply({"error": f"Something went wrong: {e}"}, status=500)
+
+        def ableton(self, values):
+            name, preset = str(values.get("instrument")), str(values.get("preset"))
+            actions = {
+                "/ableton": lambda: {"link": desk.link, "opened": desk.opened, "say": desk.news},
+                "/ableton/setup": lambda: ableton.ask("setup"),
+                "/ableton/selected": lambda: ableton.ask("selected"),
+                "/ableton/presets": lambda: desk.presets(name),
+                "/ableton/load": lambda: desk.load(name, preset),
+            }
+            if self.path not in actions:
+                raise ValueError("There is no such page.")
+            return actions[self.path]()
 
         def act(self, body):
             if self.path == "/open":
@@ -261,6 +379,9 @@ def handler(desk, token, port):
                 return self.reply(desk.midi(min(max(float(values.get("bpm") or 120), 20), 999)), "audio/midi")
             actions = {
                 "/start": lambda: {"sliders": load(), "sounds": SOUNDS, "recording": bool(desk.recorder), "take": desk.describe() if desk.take else None},
+                "/take": lambda: {"take": desk.describe() if desk.take else None},
+                "/follow": lambda: {"say": desk.place()},
+                "/choose": lambda: desk.choose(str(values.get("instrument"))),
                 "/notes": lambda: desk.notes(values),
                 "/record": desk.record,
                 "/stop": desk.stop,
@@ -284,12 +405,22 @@ def make_server(listener, mic=None, port=PORT):
     return server, desk
 
 
+def keep_following(desk, every=0.5):
+    while True:
+        try:
+            desk.follow()
+        except Exception as e:  # keep watching whatever happens to one take
+            desk.news, desk.opened = f"Something went wrong with that recording: {e}", desk.opened + 1
+        time.sleep(every)
+
+
 def serve(listener, file=None, mic=None, browser=True):
     server, desk = make_server(listener, mic)
     if file:
         desk.open(ft.load_audio(file), Path(file).name)
     address = f"http://127.0.0.1:{server.server_port}"
     print(f"Your sliders are at {address}\nPress Ctrl+C here when you are done.")
+    threading.Thread(target=keep_following, args=(desk,), daemon=True).start()
     if browser:
         threading.Thread(target=lambda: (time.sleep(0.3), webbrowser.open(address)), daemon=True).start()
     try:

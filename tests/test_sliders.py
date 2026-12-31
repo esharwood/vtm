@@ -2,6 +2,7 @@ import io
 import json
 import sys
 import threading
+import time
 import types
 import urllib.error
 import urllib.request
@@ -37,6 +38,7 @@ def page(tmp_path, monkeypatch):
             return {"status": e.code, **json.loads(e.read())}
         return got if raw else json.loads(got)
 
+    call.desk = desk
     yield call
     server.shutdown()
     server.server_close()
@@ -139,3 +141,104 @@ def test_instruments_play_the_pitches_that_were_sung(page, tmp_path, name):
     for start, end, pitch, _ in take["notes"]:
         middle = slice(int(start * 100) + 15, int(end * 100) - 5)
         assert abs(np.median(ft.hz_to_midi(f0[middle])) - pitch) < 0.6
+
+
+@pytest.fixture
+def sung(tmp_path):
+    """A melody sung at 100 BPM with half a beat of room before the clip begins, as Ableton keeps it."""
+    beat = 0.6
+    x = np.concatenate([np.zeros(int(beat / 2 * ft.SR), np.float32), sing(MELODY)])
+    beats = int(len(x) / ft.SR / beat - 0.5)
+    x = x[: int((beats + 0.5) * beat * ft.SR)]
+    sf.write(tmp_path / "take.wav", x, ft.SR)
+    return f"{tmp_path / 'take.wav'} {beats} {int(beat * ft.SR)}", beat
+
+
+def until(page, tell, command):
+    page.desk.follow()
+    tell(command)
+    for _ in range(40):
+        before = page("/ableton")["opened"]
+        page.desk.follow()
+        if page("/ableton")["opened"] > before:
+            return page("/ableton")["say"]
+        time.sleep(0.05)
+    raise AssertionError("the recording was never noticed")
+
+
+def test_a_recording_made_in_ableton_becomes_notes_the_sliders_can_change(page, live, sung):  # noqa: F811
+    tell, (file, beat) = live().tell, sung
+    page.desk.follow()
+    assert page("/ableton")["link"] == {"on": True, "ready": False}
+    page("/ableton/setup")
+    assert "Added to" in until(page, tell, "record " + file)
+    take, (_, voice, notes) = page("/take")["take"], tell("tracks")
+    assert voice["slots"][0] == [] and notes["slots"][1] is False  # beside the recording, in the same row
+    placed = notes["slots"][0]
+    assert [n[0] for n in placed] == [m for m, _ in MELODY] == [n[2] for n in take["notes"]]
+    assert np.allclose([n[1] * beat for n in placed], [n[0] for n in take["notes"]], atol=0.01)
+
+    assert page("/follow")["say"] == ""  # nothing moved
+    page.desk.take.notes = lambda pull, sensitivity: ([(0, 50, 60, 0.5)], {"key": None, "tuning": 0.0})
+    assert "Updated" in page("/follow")["say"]
+    assert [n[0] for n in tell("tracks")[2]["slots"][0]] == [60]
+    assert "Updated" in page("/choose", {"instrument": "synth-bass"})["say"]  # the bass is lower there too
+    low = tell("tracks")[2]["slots"][0][0][0]
+    assert low <= 60 and low % 12 == 0
+
+    tell("edit")
+    page("/choose", {"instrument": "piano"})
+    assert "You changed that clip" in page("/follow")["say"]
+    assert tell("tracks")[2]["slots"][0] == []
+    assert "slot 2" in page("/send")["say"]
+
+
+def test_a_second_recording_goes_in_the_next_row(page, live, sung):  # noqa: F811
+    tell = live().tell
+    page("/ableton/setup")
+    until(page, tell, "record " + sung[0])
+    assert "slot 2" in until(page, tell, "record " + sung[0])
+
+
+def test_the_selected_arrangement_clip_gets_its_notes_at_the_same_place(page, live, sung):  # noqa: F811
+    tell = live().tell
+    page("/ableton/setup")
+    assert "Click an audio clip" in page("/ableton/selected")["error"]
+    tell("arrange " + sung[0] + " 32")
+    page.desk.follow()
+    page("/ableton/selected")
+    page.desk.follow()
+    assert "Arrangement" in page("/ableton")["say"]
+    notes = tell("tracks")[2]
+    assert notes["slots"] == [False, False]
+    (at, _, placed), = notes["arranged"]
+    assert at == 32 and [n[0] for n in placed] == [m for m, _ in MELODY]
+
+
+def test_a_failed_recording_is_explained_and_the_next_one_still_works(page, live, sung, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(sliders.time, "sleep", lambda s: None)
+    tell = live().tell
+    page("/ableton/setup")
+    page.desk.follow()
+    tell("record /nowhere.wav 4 28800")
+    while not page("/ableton")["opened"]:
+        page.desk.follow()
+    assert "Can't read" in page("/ableton")["say"]
+    monkeypatch.undo()
+    monkeypatch.setattr(sliders, "SAVED", tmp_path / "home" / "sliders.json")
+    assert "Added to" in until(page, tell, "record " + sung[0])
+
+
+def test_the_last_ableton_sound_is_remembered(page, live):  # noqa: F811
+    live()
+    page("/ableton/setup")
+    assert page("/ableton/presets", {"instrument": "piano"})["chosen"] == "Grand Piano.adg"
+    page("/ableton/load", {"instrument": "piano", "preset": "Bright Keys.adg"})
+    assert page("/ableton/presets", {"instrument": "piano"})["chosen"] == "Bright Keys.adg"
+    assert "no such instrument" in page("/ableton/load", {"instrument": "x", "preset": "y"})["error"]
+
+
+def test_without_ableton_the_page_says_so(page):
+    page.desk.follow()
+    assert page("/ableton")["link"] == {"on": False}
+    assert "Can't reach" in page("/ableton/setup")["error"]

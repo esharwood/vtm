@@ -36,6 +36,11 @@ _A_POWER = _a_weighting()
 def load_audio(path):
     """Read any soundfile-supported file as mono float32 at SR."""
     x, sr = sf.read(path, dtype="float32", always_2d=True)
+    return as_mono(x, sr)
+
+
+def as_mono(x, sr):
+    """(samples, channels) at any rate to mono float32 at SR."""
     x = x.mean(axis=1)
     if sr != SR:
         g = gcd(sr, SR)

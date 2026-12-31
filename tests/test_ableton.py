@@ -25,7 +25,18 @@ def live(request):
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         assert p.stdout.readline().strip() == "ready"
         running.append(p)
-        return lambda: json.loads(p.communicate("\n", timeout=5)[0])
+
+
+        def finish():
+            return json.loads(p.communicate("\n", timeout=5)[0])
+
+        def tell(command):
+            p.stdin.write(command + "\n")
+            p.stdin.flush()
+            return json.loads(p.stdout.readline()) if command == "tracks" else None
+
+        finish.tell = tell
+        return finish
 
     yield start
     for p in running:
@@ -130,3 +141,67 @@ def test_sing_from_mic_to_clip(live, monkeypatch, capsys):
     (_, name, notes), = finish()
     assert name == "Voice 1" and [n[0] for n in notes] == [m for m, _ in MELODY]
     assert "slot 1" in capsys.readouterr().out
+
+
+def test_tracks_are_added_once_and_ready_to_record(live):
+    tell = live().tell
+    assert not ableton.ask("status")["ready"]
+    assert ableton.ask("setup")["made"] == ["Voice", "Voice notes"]
+    assert ableton.ask("setup")["made"] == [] and ableton.ask("status")["ready"]
+    _, sung, notes = tell("tracks")
+    assert (sung["name"], sung["arm"], sung["monitor"]) == ("Voice", True, 2) and not notes["arm"]
+
+
+def test_presets_come_from_live_and_load_on_the_notes_track(live):
+    tell = live().tell
+    with pytest.raises(SystemExit, match="Set up tracks"):
+        ableton.load("piano", "Grand Piano.adg")
+    ableton.ask("setup")
+    names = ableton.presets("piano")
+    assert names == ["My Piano.adg", "Bright Keys.adg", "Grand Piano.adg"]
+    assert ableton.best("piano", names) == "Grand Piano.adg"
+    assert all(ableton.presets(name) for name in ableton.PRESETS)
+    ableton.load("piano", "Grand Piano.adg")
+    assert [t["instrument"] for t in tell("tracks")] == [None, None, "Grand Piano.adg"]
+    with pytest.raises(SystemExit, match="no preset"):
+        ableton.load("piano", "Gone.adg")
+
+
+def test_check_reports_without_changing_anything(live, capsys):
+    from voice2inst import cli
+
+    tell = live().tell
+    before = tell("tracks")
+    cli.main(["check-ableton"])
+    out = capsys.readouterr().out
+    assert "Live 10.1.43" in out and "yes  Can load instruments" in out and "no   No Voice track yet" in out
+    assert tell("tracks") == before
+
+
+def test_an_older_script_is_noticed(live):
+    from voice2inst import cli
+
+    live("old")
+    with pytest.raises(SystemExit, match="older Voice2Inst script"):
+        cli.main(["check-ableton"])
+
+
+def test_beats_follow_the_file_whatever_its_rate_or_warping(tmp_path):
+    import soundfile as sf
+
+    path = str(tmp_path / "a.wav")
+    sf.write(path, np.random.default_rng(0).normal(0, 0.1, (44100 * 5, 2)), 44100)
+    told = dict(file=path, name="a", warped=True, begin=2.0, end=6.0, tempo=120.0, beats=[2.0, 4.0, 6.0], places=[0.2, 0.4, 0.8])
+    clip = ableton.Clip(told)  # one beat is 0.5 s, then 1 s
+    assert clip.length == 4 and abs(len(clip.audio) - 48000 * 3) < 5
+    found = [(0, 50, 60, 0.5), (100, 200, 62, 0.5), (290, 400, 64, 1.0), (300, 400, 65, 1.0)]
+    assert np.allclose(clip.notes(found), [[60, 0, 1, 75], [62, 2, 1, 75], [64, 3.9, 0.1, 120]])
+    clip = ableton.Clip(dict(told, warped=False, begin=1.0, end=3.0, tempo=90.0))
+    assert clip.length == 3 and np.allclose(clip.notes([(100, 150, 60, 0.5)], 12), [[72, 1.5, 0.75, 75]])
+    with pytest.raises(ValueError, match="Can't read"):
+        ableton.Clip(dict(told, file=str(tmp_path / "missing.wav")))
+
+
+def test_the_program_and_the_script_agree_on_the_version(live):
+    live()
+    assert ableton.ask("status")["script"] == ableton.VERSION
