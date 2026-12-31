@@ -8,13 +8,33 @@ import time
 from pathlib import Path
 
 import numpy as np
+import soundfile as sf
 
 from . import features as ft
 
 PORT = 47810
+VERSION = 2  # the script this program needs; matches VERSION in ableton/Voice2Inst
 SCRIPT = Path(__file__).resolve().parent.parent / "ableton" / "Voice2Inst"
 LIBRARY = Path.home() / "Music" / "Ableton" / "User Library"
+OLD = "Ableton is still using an older Voice2Inst script. Run voice2inst install-ableton, then restart Ableton."
 SETUP = "Open Ableton and choose Voice2Inst under Preferences > Link/MIDI > Control Surface. If it is not listed, run: voice2inst install-ableton"
+
+
+# Where Live's browser keeps presets for each of our instruments: words in the names of its Sounds
+# categories, then words to prefer in a preset's name, best first.
+PRESETS = {
+    "piano": (["piano"], ["grand piano", "piano"]),
+    "acoustic-guitar": (["guitar"], ["acoustic", "nylon", "steel", "guitar"]),
+    "electric-guitar": (["guitar"], ["electric guitar", "guitar"]),
+    "synth-lead": (["lead"], ["lead"]),
+    "synth-pad": (["pad"], ["pad"]),
+    "synth-pluck": (["pluck", "synth"], ["pluck"]),
+    "synth-bass": (["bass"], ["synth bass", "bass"]),
+}
+
+
+class Unreachable(SystemExit):
+    """Ableton is closed, or the script is not switched on there."""
 
 
 def install(library=None):
@@ -43,7 +63,7 @@ def ask(what, **details):
                 heard += part
         answer = json.loads(heard)
     except (OSError, ValueError):
-        raise SystemExit(f"Can't reach Ableton. {SETUP}")
+        raise Unreachable(f"Can't reach Ableton. {SETUP}")
     if "error" in answer:
         raise SystemExit(answer["error"])
     return answer
@@ -77,6 +97,61 @@ def to_clip(events, state, began):
         n[1] = max(n[1] + shift, 0.0)
     end = max(n[1] + n[2] for n in notes)
     return notes, max(math.ceil(end / bar - 1e-6), 1) * bar
+
+
+class Clip:
+    """The part of a recording that one of Ableton's audio clips plays, and where the song's beats fall in it."""
+
+    def __init__(self, told):
+        try:
+            info = sf.info(told["file"])
+            whole = info.frames / info.samplerate
+            if told["warped"]:
+                self.beats = np.array(told["beats"]) - told["begin"]
+                self.seconds = np.array(told["places"]) * whole
+            else:  # these clips are measured in seconds and play at their own speed
+                self.seconds = np.array([told["begin"], told["end"]])
+                self.beats = (self.seconds - told["begin"]) * told["tempo"] / 60
+            self.length = float(self.beats[-1])
+            self.start, stop = max(self.seconds[0], 0.0), min(self.seconds[-1], whole)
+            if stop - self.start > 600:
+                raise ValueError("That clip is longer than 10 minutes. Use a shorter one.")
+            if stop <= self.start:
+                raise ValueError("That clip has no sound in it.")
+            with sf.SoundFile(told["file"]) as f:
+                f.seek(int(self.start * info.samplerate))
+                x = f.read(int((stop - self.start) * info.samplerate), dtype="float32", always_2d=True)
+        except (OSError, sf.LibsndfileError):
+            raise ValueError(f"Can't read Ableton's recording at {told['file']}.") from None
+        self.audio = ft.as_mono(x, info.samplerate)
+
+    def notes(self, found, shift=0):
+        """Take.notes moved onto the clip's beats, as [pitch, start, length, velocity]. Leaves out anything outside the clip."""
+        out = []
+        for s, e, n, v in found:
+            a, b = np.interp([self.start + s / 100, self.start + e / 100], self.seconds, self.beats)
+            if b > a:
+                out.append([min(max(n + shift, 0), 127), float(a), float(b - a), int(30 + 90 * v)])
+        return out
+
+
+def presets(instrument):
+    """Names of the presets in Ableton that suit one of our instruments."""
+    where, like = PRESETS[instrument]
+    return ask("sounds", where=where, like=like)["names"]
+
+
+def best(instrument, names):
+    for word in PRESETS[instrument][1]:
+        for name in names:
+            if word in name.lower():
+                return name
+    return names[0] if names else None
+
+
+def load(instrument, name):
+    where, like = PRESETS[instrument]
+    return ask("load", where=where, like=like, name=name)
 
 
 class Recorder:

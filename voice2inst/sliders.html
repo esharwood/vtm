@@ -49,6 +49,13 @@
   #sounds label:has(:checked) { background:var(--note); border-color:var(--under); color:var(--panel); --edge:var(--under); }
   #sounds label:has(:focus-visible) { outline:3px solid color-mix(in srgb, var(--note) 55%, transparent); outline-offset:3px; }
   #sounds input { position:absolute; opacity:0; inset:0; margin:0; cursor:pointer; }
+  .live { display:flex; flex-wrap:wrap; gap:12px 16px; align-items:center; padding:14px 22px 17px; }
+  .live p { margin:0; flex:1 1 320px; }
+  .live p::before { content:""; display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:9px; background:var(--line); }
+  .live.on p::before { background:var(--note); }
+  .live label { display:flex; align-items:center; gap:10px; font-weight:550; }
+  .live select { font:inherit; max-width:300px; padding:9px 10px; border-radius:7px; border:1px solid var(--line); background:var(--panel); color:var(--ink); }
+  .live select:focus-visible { outline:3px solid color-mix(in srgb, var(--note) 55%, transparent); outline-offset:2px; }
   .roll { overflow:hidden; }
   .bar { display:flex; flex-wrap:wrap; gap:6px 18px; padding:12px 18px; border-top:1px solid var(--line); font-size:14px; color:var(--soft); }
   .bar strong { color:var(--ink); font-weight:600; }
@@ -79,7 +86,7 @@
 
   <section class="roll" aria-label="Notes">
     <div class="scroll" id="scroll" hidden tabindex="0" aria-label="Notes over time. Press a note to hear it."><canvas id="roll"></canvas></div>
-    <div class="empty" id="empty">Record yourself singing, or open a recording. Your notes will show up here.</div>
+    <div class="empty" id="empty">Record yourself singing, or open a recording. Your notes will show up here. You can also record on the Voice track in Ableton.</div>
     <div class="bar"><span id="count"><strong>No take yet</strong></span><span id="key"></span>
       <span class="legend"><span><i></i>Notes</span><span><i class="sung"></i>Your voice</span></span></div>
   </section>
@@ -101,7 +108,14 @@
 
   <section class="sound">
     <div id="sounds" role="radiogroup" aria-label="Instrument"></div>
-    <p>You hear this here and in Save audio. A clip sent to Ableton plays with the instrument on its track.<span id="lower" hidden> The bass plays lower than you sang.</span></p>
+    <p>You hear this here and in Save audio. Ableton plays its own sound, which you choose below.<span id="lower" hidden> The bass plays lower than you sang.</span></p>
+  </section>
+
+  <section class="live" id="live" aria-label="Ableton">
+    <p id="live-say" role="status">Looking for Ableton…</p>
+    <label id="preset-box" hidden>Sound in Ableton<select id="preset"></select></label>
+    <button id="setup" hidden>Set up tracks</button>
+    <button id="selected" hidden>Use selected clip</button>
   </section>
 
   <footer>
@@ -286,6 +300,7 @@ function choices(list) {
     Object.assign(input, { type:"radio", name:"sound", value:id, checked:id === chosen }); input.dataset.name = name;
     input.onchange = () => {
       localStorage.setItem("instrument", id); if (navigator.vibrate) navigator.vibrate(8); pickedNote();
+      trying(async () => { if (link.ready) { await usePreset(); await followed("/choose", { instrument:id }); } else await call("/choose", { instrument:id }); });
       if (playing && playing.button === $("play")) replay();
       else trying(async () => { if (!recording) await strike(take && take.notes.length ? take.notes[0][2] : 60, .8); prepare(); });
     };
@@ -294,6 +309,45 @@ function choices(list) {
   pickedNote();
 }
 function pickedNote() { $("lower").hidden = instrument() !== "synth-bass"; }
+
+// ---- Ableton: recordings made there show up here, and the notes go back
+
+let link = {}, seen = null, settled = 0, listed = "";
+
+async function followed(path, body) { const r = await call(path, body); if (r.say) say(r.say, !/^(Updated|Added)/.test(r.say)); }
+async function listPresets() {
+  const mine = instrument(), r = await call("/ableton/presets", { instrument:mine });
+  if (mine !== instrument()) return null;
+  $("preset").replaceChildren(...r.names.map(n => new Option(n.replace(/\.(adg|adv)$/, ""), n, false, n === r.chosen)));
+  if (!r.names.length) $("preset").append(new Option("None found", ""));
+  $("preset").disabled = !r.names.length; listed = mine;
+  return r.chosen;
+}
+async function loadPreset(preset) { const r = await call("/ableton/load", { instrument:instrument(), preset }); say(`Loaded ${r.loaded.replace(/\.(adg|adv)$/, "")} on “${r.track}”.`); }
+async function usePreset() { const preset = await listPresets(); if (preset) await loadPreset(preset); }
+async function watch() {
+  try {
+    const r = await call("/ableton"); link = r.link;
+    $("live").classList.toggle("on", !!link.on);
+    $("live-say").textContent = link.old || (!link.on ? "Ableton isn’t connected. Open it with Voice2Inst chosen under Preferences > Link/MIDI > Control Surface."
+      : link.ready ? "Connected to Ableton. Record on the Voice track, and the notes appear on Voice notes when you stop."
+      : "Connected to Ableton. Set up tracks adds a Voice track to sing on and a Voice notes track for the notes.");
+    $("setup").hidden = !link.on || link.ready; $("selected").hidden = $("preset-box").hidden = !link.ready;
+    if (seen !== null && r.opened !== seen && !recording) {
+      const t = (await call("/take")).take; if (t) show(t);
+      if (r.say) say(r.say, !r.say.startsWith("Added"));
+    }
+    if (!recording) seen = r.opened;
+    if (link.ready && listed !== instrument()) { listed = instrument(); await listPresets(); }
+  } catch (e) { if (!link.on) $("live-say").textContent = e.message; else say(e.message, true); }
+  setTimeout(watch, 700);
+}
+$("setup").onclick = () => trying(async () => {
+  await call("/ableton/setup"); link.ready = true; await usePreset();
+  say("Your tracks are ready. Record a clip on Voice in Ableton, then stop it.");
+});
+$("selected").onclick = () => trying(async () => { await call("/ableton/selected"); say("Listening to that clip…"); });
+$("preset").onchange = () => trying(() => loadPreset($("preset").value));
 
 // ---- touch: clicks under the sliders, and notes you can press
 
@@ -331,7 +385,7 @@ async function adjust() {
   const mine = ++latest;
   await trying(async () => {
     const r = await call("/notes", sliders());
-    if (mine === latest && take && !recording) { Object.assign(take, r); refresh(); if (!r.notes.length) stop(); replay(); prepare(); }
+    if (mine === latest && take && !recording) { Object.assign(take, r); refresh(); if (!r.notes.length) stop(); replay(); prepare(); clearTimeout(settled); settled = setTimeout(() => trying(() => followed("/follow")), 400); }
   });
 }
 for (const k of ["sensitivity", "correction"]) {
@@ -367,7 +421,7 @@ function download(blob, name) {
 }
 $("midi").onclick = () => trying(async () => download(await call("/midi", { bpm:+$("bpm").value }, true), "voice.mid"));
 $("save").onclick = () => trying(async () => { const name = `voice-${instrument()}.wav`; download((await rendered()).blob, name); });
-$("send").onclick = () => trying(async () => { const r = await call("/send"); say(`Added to “${r.track}”, slot ${r.slot}. It plays with that track’s own instrument.`); });
+$("send").onclick = () => trying(async () => { await followed("/send"); });
 $("ticks").checked = localStorage.getItem("ticks") !== "off";
 $("ticks").onchange = () => { localStorage.setItem("ticks", $("ticks").checked ? "on" : "off"); if ($("ticks").checked) tick(true); };
 addEventListener("resize", () => { if (take) { view = null; draw(); } });
@@ -375,7 +429,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => take
 trying(async () => {
   const s = await call("/start");
   $("sensitivity").value = s.sliders.sensitivity; $("correction").value = s.sliders.correction; labels();
-  choices(s.sounds);
+  choices(s.sounds); await call("/choose", { instrument:instrument() }); watch();
   recording = s.recording; if (recording) { $("record").textContent = "Stop"; say("Recording. Sing, then press Stop."); }
   show(s.take);
 });

@@ -44,15 +44,34 @@ Make your own kick, snare and hi-hat sounds about eight times each. It trains a 
 tells you how reliably it can tell them apart. Without this it uses general rules: "b" is a kick, "k" a snare,
 "ts" a hi-hat.
 
-## Sing a clip into Ableton
+## Sing straight into Ableton
 
-Sing, stop, and the notes appear as a clip on the track you selected. This uses the trained model, so it is the most
-accurate way in. It needs Live 10.1.13 or newer, any edition. Set it up once:
+Record on a track in Ableton, stop, and the notes appear as a clip on the track beside it, with an instrument loaded. It uses
+the trained model, so it is the most accurate way in. It needs Live 10.1.13 or newer, any edition. Set it up once:
 
-1. `voice2inst install-ableton`
+1. `voice2inst install-ableton`. Run it again whenever you update this program.
 2. Restart Ableton. In Preferences > Link/MIDI, choose `Voice2Inst` under Control Surface. Leave Input and Output as None.
+3. In Preferences > Audio, choose your mic as the Audio Input Device.
+4. `voice2inst check-ableton` shows what works with your copy of Live, without changing anything in it.
 
 Then, each time:
+
+1. Run `voice2inst sliders` and leave it running. Its page says when Ableton is connected.
+2. Press **Set up tracks**, once per set. This adds a **Voice** track to sing on and a **Voice notes** track for the notes.
+3. In Session View, press the record button in a slot on Voice, sing, and stop the clip. Wear headphones if the metronome is on.
+
+The notes land on Voice notes in the same row, lined up with your recording. On the page:
+
+- The sliders change that same clip. If you have edited it by hand in Ableton, they leave it alone.
+- Picking an instrument loads a matching preset from your Ableton onto Voice notes, replacing the instrument there. **Sound
+  in Ableton** lists the others. Presets you saved yourself appear too if their name includes a word such as "piano" or "guitar".
+- **Use selected clip** turns any audio clip you have clicked in Ableton into notes. Use this for recordings made in
+  Arrangement View, which are not picked up by themselves. Their notes go at the same place in the Arrangement if your Live allows it.
+
+Ableton finds the tracks by name, so keep the names Voice and Voice notes. Undo in Ableton takes back anything this adds.
+The script in Ableton only accepts connections from your own computer.
+
+### Or from the terminal
 
 1. In Ableton, put an instrument on a MIDI track and select that track.
 2. For notes that sit on the grid, turn on the metronome and press play. Wear headphones.
@@ -60,9 +79,7 @@ Then, each time:
 
 The clip goes in the highlighted slot if it is empty, otherwise the first empty one, in Session View. If Ableton was playing, the clip starts on the
 bar line before you sang; if not, it starts at your first note. Timing stays as you sang it, so quantize it in
-Ableton (Cmd+U) if you want it tighter. Undo removes the clip.
-
-The script in Ableton only accepts connections from your own computer.
+Ableton (Cmd+U) if you want it tighter.
 
 ## Set it by ear with sliders
 

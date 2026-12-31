@@ -184,7 +184,27 @@ def cmd_install_ableton(args):
 
     print(f"Installed in {ableton.install(args.library)}\n"
           "Now restart Ableton, open Preferences > Link/MIDI, and choose Voice2Inst under Control Surface.\n"
-          "Leave its Input and Output as None. Then select a MIDI track and run: voice2inst sing")
+          "Leave its Input and Output as None. Then run: voice2inst check-ableton")
+
+
+def cmd_check_ableton(args):
+    from . import ableton
+
+    if ableton.ask("status").get("script", 1) < ableton.VERSION:
+        raise SystemExit(ableton.OLD)
+    got = ableton.ask("check")
+    missing = [name for name in ableton.PRESETS if got["load"] and not ableton.presets(name)]
+    print(f"Connected to Ableton Live {got['live']}. Nothing in your set was changed.\n")
+    for good, text in (
+        (got["tracks"], "Can add the Voice and Voice notes tracks"),
+        (got["voice"], "The Voice track is there" if got["voice"] else "No Voice track yet: press Set up tracks on the sliders page"),
+        (got["notes"], "The Voice notes track is there" if got["notes"] else "No Voice notes track yet: press Set up tracks on the sliders page"),
+        (got["arrangement"], "Can put clips in the Arrangement"),
+        (got["load"], "Can load instruments"),
+        (got["load"] and not missing, "Has presets for every instrument" if not missing else f"Found no presets for: {', '.join(missing)}"),
+    ):
+        print(("yes  " if good else "no   ") + text)
+    print(f"\nSound categories in Ableton: {', '.join(got['sounds']) or 'none found'}")
 
 
 def cmd_sing(args):
@@ -321,6 +341,7 @@ def main(argv=None):
     shared(p)
     p = add("install-ableton", cmd_install_ableton, "Set up Ableton Live to receive clips (once)")
     p.add_argument("--library", help="your Ableton User Library folder, if it is not in the usual place")
+    add("check-ableton", cmd_check_ableton, "Show what works with your copy of Ableton Live, without changing your set")
     p = add("sing", cmd_sing, "Sing, stop, and the notes appear as a clip in Ableton")
     p.add_argument("--mic")
     p.add_argument("--scale", help="snap notes, e.g. 'A minor' or 'chromatic' (default: found from the take)")
